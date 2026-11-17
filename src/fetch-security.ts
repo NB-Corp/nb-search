@@ -44,8 +44,8 @@ const TEXT_TYPES = new Set(['text/html', 'application/xhtml+xml', 'text/plain', 
 export function parsePublicUrl(value: string, provider: ProviderName = 'direct-http'): URL {
   let url: URL;
   try { url = canonicalFetchUrl(value); } catch { throw blocked('Fetch URL is invalid.', provider); }
-  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.hostname === '' || url.username !== '' || url.password !== '') throw blocked('Only credential-free HTTP(S) URLs are allowed.', provider);
-  if (isIP(url.hostname.replace(/^\[|\]$/g, '')) !== 0 && !isSafeIpAddress(url.hostname.replace(/^\[|\]$/g, ''))) throw blocked('Target address is not public.', provider);
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.hostname === '' || url.username !== '' || url.password !== '') throw blocked('Only credential-free HTTP(S) URLs are allowed (retryable=false; do not retry FetchURL on loopback/LAN/private/non-HTTP(S) targets).', provider);
+  if (isIP(url.hostname.replace(/^\[|\]$/g, '')) !== 0 && !isSafeIpAddress(url.hostname.replace(/^\[|\]$/g, ''))) throw blocked('Target address is not public (retryable=false; do not retry FetchURL on loopback/LAN/private/non-HTTP(S) targets).', provider);
   return url;
 }
 export function htmlToText(value: string): { content: string; title?: string } {

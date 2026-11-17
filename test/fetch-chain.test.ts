@@ -1,3 +1,4 @@
+import { fixtureDirectIo } from './direct-fixture.ts';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,6 +7,7 @@ import { createRuntimeComposition } from '../src/app.ts';
 import type { CanonicalConfigPatch } from '../src/config-schema.ts';
 import { NbSearchError } from '../src/errors.ts';
 import type { ProviderRegistration } from '../src/provider-registry.ts';
+import { fetchRunSyncEnvelopeSchema } from '../src/response-schemas.ts';
 import type { FetchProviderResult, PublicErrorCode } from '../src/types.ts';
 
 const roots: string[] = [];
@@ -82,6 +84,117 @@ describe('fetch serial lane chain', () => {
     const budgetValue = await budget.runtime.fetch({ url: 'https://example.com' }); expect(budgetValue.status).toBe('failed'); expect(a).toBe(1); expect(b).toBe(0); expect(budgetValue.hints.some((item) => item.code === 'BUDGET_EXCEEDED')).toBe(true);
     const deadline = await runtime(['a.fetch', 'b.fetch'], { a: async (_url, signal) => await new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })), b: async (url) => { b += 1; return document(url, 'b'); } }, { quality: { min_content_chars: 0, blocked_markers: [] } });
     const deadlineValue = await deadline.runtime.fetch({ url: 'https://example.com', timeout_ms: 100 }); expect(deadlineValue.status).toBe('timed_out'); expect(deadlineValue.lane_outcomes).toMatchObject([{ lane: 'a.fetch', state: 'timeout' }]); expect(b).toBe(0);
+  });
+
+  it('stops after 1 direct.fetch attempt on raw.githubusercontent.com 404 and emits FETCH_REMEDIATION_HINT', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'nb-search-fetch-remediation-gh-')); roots.push(root);
+    let directCalls = 0; let fallbackCalls = 0;
+    const io = fixtureDirectIo({ async fetch() { directCalls += 1; return { status: 404 }; } });
+    const app = createRuntimeComposition({}, {
+      cwd: root,
+      homeDirectory: root,
+      test_only_direct_fetch_io: io,
+      provider_registrations: [registration('b', async (url) => { fallbackCalls += 1; return document(url, 'fallback content'); })],
+      config: {
+        home: root,
+        jobs_root: join(root, 'jobs'),
+        provider_instances: { 'b.default': { provider_id: 'b', enabled: true, options: {} } },
+        lanes: { 'b.fetch': { provider_instance_id: 'b.default', operation_id: 'fetch', latency: 'fast', cost: 'free' } },
+        defaults: { fetch_chain: [{ input_kind: 'url', pipelines: ['direct.fetch', 'b.fetch'] }] },
+        execution: { retry_count: 1, fetch: { quality: { min_content_chars: 0, blocked_markers: [] } } },
+      },
+    });
+    const value = await app.runtime.fetch({ url: 'https://raw.githubusercontent.com/org/repo/main/missing.ts' });
+    expect(directCalls).toBe(1);
+    expect(fallbackCalls).toBe(0);
+    expect(value.status).toBe('failed');
+    expect(value.documents).toEqual([]);
+    expect(value.lane_outcomes).toHaveLength(1);
+    expect(value.hints).toContainEqual({
+      code: 'FETCH_REMEDIATION_HINT',
+      message: expect.stringMatching(/https:\/\/api\.github\.com\/repos\/org\/repo.*git\/trees/s),
+      data: { retryable: false, target_host: 'raw.githubusercontent.com', repo: 'org/repo', metadata_api: 'https://api.github.com/repos/org/repo' },
+    });
+    expect(fetchRunSyncEnvelopeSchema.safeParse(value).success).toBe(true);
+  });
+
+  it('still falls back to the next pipeline after HTTP 403 on direct.fetch', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'nb-search-fetch-403-fallback-')); roots.push(root);
+    let directCalls = 0; let fallbackCalls = 0;
+    const io = fixtureDirectIo({ async fetch() { directCalls += 1; return { status: 403 }; } });
+    const app = createRuntimeComposition({}, {
+      cwd: root,
+      homeDirectory: root,
+      test_only_direct_fetch_io: io,
+      provider_registrations: [registration('b', async (url) => { fallbackCalls += 1; return document(url, 'b'.repeat(600)); })],
+      config: {
+        home: root,
+        jobs_root: join(root, 'jobs'),
+        provider_instances: { 'b.default': { provider_id: 'b', enabled: true, options: {} } },
+        lanes: { 'b.fetch': { provider_instance_id: 'b.default', operation_id: 'fetch', latency: 'fast', cost: 'free' } },
+        defaults: { fetch_chain: [{ input_kind: 'url', pipelines: ['direct.fetch', 'b.fetch'] }] },
+        execution: { retry_count: 0, fetch: { quality: { min_content_chars: 0, blocked_markers: [] } } },
+      },
+    });
+    const value = await app.runtime.fetch({ url: 'https://example.com/protected' });
+    expect(directCalls).toBe(1);
+    expect(fallbackCalls).toBe(1);
+    expect(value).toMatchObject({ status: 'succeeded', documents: [{ source_lane: 'b.fetch' }] });
+    expect(value.hints.some((hint) => hint.code === 'FETCH_REMEDIATION_HINT')).toBe(false);
+    expect(fetchRunSyncEnvelopeSchema.safeParse(value).success).toBe(true);
+  });
+
+  it('terminates immediately on FETCH_BLOCKED in chain with FETCH_REMEDIATION_HINT', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'nb-search-fetch-blocked-hint-')); roots.push(root);
+    let lookupCalls = 0; let fetchCalls = 0; let fallbackCalls = 0;
+    const io = fixtureDirectIo({
+      async lookup() { lookupCalls += 1; return ['127.0.0.1']; },
+      async fetch() { fetchCalls += 1; throw new Error('must not fetch blocked address'); },
+    });
+    const app = createRuntimeComposition({}, {
+      cwd: root,
+      homeDirectory: root,
+      test_only_direct_fetch_io: io,
+      provider_registrations: [registration('b', async (url) => { fallbackCalls += 1; return document(url, 'fallback'); })],
+      config: {
+        home: root,
+        jobs_root: join(root, 'jobs'),
+        provider_instances: { 'b.default': { provider_id: 'b', enabled: true, options: {} } },
+        lanes: { 'b.fetch': { provider_instance_id: 'b.default', operation_id: 'fetch', latency: 'fast', cost: 'free' } },
+        defaults: { fetch_chain: [{ input_kind: 'url', pipelines: ['direct.fetch', 'b.fetch'] }] },
+        execution: { retry_count: 1, fetch: { quality: { min_content_chars: 0, blocked_markers: [] } } },
+      },
+    });
+    const value = await app.runtime.fetch({ url: 'https://internal.example.test/secret' });
+    expect(lookupCalls).toBe(1);
+    expect(fetchCalls).toBe(0);
+    expect(fallbackCalls).toBe(0);
+    expect(value.status).toBe('failed');
+    expect(value.lane_outcomes).toMatchObject([{ lane: 'direct.fetch', error: { code: 'FETCH_BLOCKED', retryable: false } }]);
+    expect(value.hints).toContainEqual({
+      code: 'FETCH_REMEDIATION_HINT',
+      message: expect.stringContaining('SSRF protection'),
+      data: { retryable: false },
+    });
+    expect(fetchRunSyncEnvelopeSchema.safeParse(value).success).toBe(true);
+  });
+
+  it('emits FETCH_REMEDIATION_HINT for deterministic terminal 401/404/410 on non-GitHub hosts', async () => {
+    for (const status of [401, 404, 410] as const) {
+      let second = 0;
+      const app = await runtime(['a.fetch', 'b.fetch'], {
+        a: async () => { throw httpError(status); },
+        b: async (url) => { second += 1; return document(url, 'b'.repeat(600)); },
+      });
+      const value = await app.runtime.fetch({ url: 'https://example.com/missing' });
+      expect(second).toBe(0);
+      expect(value.hints).toContainEqual({
+        code: 'FETCH_REMEDIATION_HINT',
+        message: `Upstream target returned deterministic HTTP ${String(status)}; retrying the same URL will fail.`,
+        data: { retryable: false, status, target_host: 'example.com' },
+      });
+      expect(fetchRunSyncEnvelopeSchema.safeParse(value).success).toBe(true);
+    }
   });
 });
 

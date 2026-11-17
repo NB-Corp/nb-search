@@ -49,6 +49,10 @@ export class FetchService {
       if (budget.used >= execution.max_provider_calls) { const error = new NbSearchError('BUDGET_EXCEEDED', 'The provider attempt limit was reached.').toPublic(); hints.push({ code: error.code, message: error.message, data: { retryable: false } }); break; }
     }
     if (!attempted) hints.push({ code: 'FETCH_CHAIN_UNAVAILABLE', message: 'No configured fetch pipeline is available.' });
+    if (input.source.kind === 'url') {
+      const terminalHint = fetchRemediationHint(input.source.url, outcomes[outcomes.length - 1]?.error);
+      if (terminalHint !== undefined) hints.push(terminalHint);
+    }
     return { schema_version: SCHEMA_VERSION, mode: 'fetch', action: 'run', execution: 'sync', routing: resolved.routing, selection: resolved.source === 'pipeline' ? { source: 'pipeline', pipeline: resolved.requested } : { source: 'default' }, status: terminalStatus, lane_outcomes: outcomes, documents: [], hints };
   }
   async preflight(input: FetchRunInput, execution: 'sync' | 'async'): Promise<ResolvedFetchSelection> { if (input.source.kind === 'url') parsePublicUrl(input.source.url); const resolved = resolveFetchPipelines(input, this.app, execution); if (input.source.kind !== 'url' && resolved.lanes.some((lane) => lane.fetch_operation!.egress === 'none')) await validateLocalSource(input.source, this.app.resolved.config.fetch.file_scopes, this.app.resolved.config.execution.fetch.max_source_bytes); return resolved; }
@@ -64,6 +68,46 @@ function fetchFailureAction(error: PublicError): 'fallback' | 'terminal' {
 function aggregateOutcomes<T>(lanes: readonly LaneBinding[], results: readonly UnitResult<T>[], count: (item: UnitResult<T>) => number): LaneOutcome[] { return lanes.map((lane) => { const items = results.filter((item) => item.lane === lane.id); const failed = items.find((item) => item.state !== 'succeeded'); const resultCount = items.reduce((sum, item) => sum + count(item), 0); return { lane: lane.id, ok: failed === undefined, state: failed?.state ?? (resultCount === 0 ? 'empty' : 'succeeded'), duration_ms: items.reduce((sum, item) => sum + item.duration_ms, 0), result_count: resultCount, warnings: [], ...(failed?.error === undefined ? {} : { error: failed.error }) }; }); }
 function deriveStatus<T>(execution: readonly UnitResult<T>[], outputCount: number): LogicalStatus { const failed = execution.filter((item) => item.state !== 'succeeded'); if (failed.length === 0) return outputCount === 0 ? 'empty' : 'succeeded'; if (outputCount > 0) return 'partial'; if (failed.every((item) => item.state === 'timeout')) return 'timed_out'; if (failed.every((item) => item.state === 'cancelled')) return 'cancelled'; return 'failed'; }
 function errorHint<T>(item: UnitResult<T>): Hint[] { return item.error === undefined ? [] : [{ code: item.error.code, message: item.error.message, data: { lane: item.lane, retryable: item.error.retryable, ...item.error.data } }]; }
+function fetchRemediationHint(rawUrl: string, error: PublicError | undefined): Hint | undefined {
+  if (error === undefined || fetchFailureAction(error) !== 'terminal') return undefined;
+  if (error.code === 'FETCH_BLOCKED') {
+    return {
+      code: 'FETCH_REMEDIATION_HINT',
+      message: 'FetchURL enforces public HTTP(S) SSRF protection (loopback, LAN, Tailscale, private IP, and non-HTTP(S) targets are blocked). Use local file tools or authorized local probes instead of retrying FetchURL.',
+      data: { retryable: false },
+    };
+  }
+  if (error.code === 'FETCH_HTTP_ERROR') {
+    const status = error.data?.['status'];
+    if (status !== 401 && status !== 404 && status !== 410) return undefined;
+    let host = '';
+    let pathname = '';
+    try { const parsed = new URL(rawUrl); host = parsed.hostname.toLowerCase(); pathname = parsed.pathname; } catch { /* ignore unparseable URL */ }
+    if (status === 404 && (host === 'raw.githubusercontent.com' || host === 'gist.githubusercontent.com')) {
+      const parts = host === 'raw.githubusercontent.com' ? pathname.split('/').filter(Boolean) : [];
+      const owner = parts.length >= 2 ? parts[0] : undefined;
+      const repo = parts.length >= 2 ? parts[1] : undefined;
+      const metadataApi = owner !== undefined && repo !== undefined ? `https://api.github.com/repos/${owner}/${repo}` : undefined;
+      return {
+        code: 'FETCH_REMEDIATION_HINT',
+        message: metadataApi !== undefined
+          ? `Do not retry guessed raw.githubusercontent.com URLs after HTTP 404. Query ${metadataApi} for default_branch and /git/trees/<branch>?recursive=1 first.`
+          : `Do not retry guessed ${host} URLs after HTTP 404. Verify the repository, branch, or gist revision via the GitHub API before fetching raw files.`,
+        data: {
+          retryable: false,
+          target_host: host,
+          ...(owner !== undefined && repo !== undefined ? { repo: `${owner}/${repo}`, metadata_api: metadataApi } : {}),
+        },
+      };
+    }
+    return {
+      code: 'FETCH_REMEDIATION_HINT',
+      message: `Upstream target returned deterministic HTTP ${String(status)}; retrying the same URL will fail.`,
+      data: { retryable: false, status, ...(host === '' ? {} : { target_host: host }) },
+    };
+  }
+  return undefined;
+}
 export function outputByteLength(value: unknown): number { return Buffer.byteLength(JSON.stringify(value), 'utf8'); }
 export function outputExceedsInlineLimit(value: unknown, maximum: number): boolean { return outputByteLength(value) > maximum; }
 export function outputTooLargeError(max: number): NbSearchError { return new NbSearchError('OUTPUT_TOO_LARGE', `Synchronous output exceeds ${String(max)} bytes.`); }
