@@ -73,6 +73,40 @@ describe('provider key scheduling', () => {
       expect(keys).toEqual(['alpha', 'beta', 'beta']);
     }
   });
+  it('treats Tavily HTTP 432 identically to 402: rotates to backup key and skips exhausted key while cache is fresh', async () => {
+    let now = Date.parse('2026-01-01T00:00:00Z');
+    const keys: string[] = [];
+    const usageAuths: string[] = [];
+    const send: HttpTransport['send'] = async <T>(input: HttpRequest) => {
+      if (input.method === 'GET') {
+        usageAuths.push(input.headers?.['Authorization'] ?? '');
+        return { status: 200, body: { key: { usage: 2, limit: 10 } } as T };
+      }
+      const key = (input.body as { api_key: string }).api_key;
+      keys.push(key);
+      return key === 'alpha' ? { status: 432, body: { detail: { error: 'This request exceeds your account\'s set usage limit.' } } as T } : ok<T>();
+    };
+    const pool = scheduler(['alpha', 'beta'], 'priority', send, () => new Date(now));
+    expect((await pool.send(request)).status).toBe(200);
+    await pool.send(request);
+    expect(keys).toEqual(['alpha', 'beta', 'beta']);
+    expect(await pool.usage()).toMatchObject([{ key_index: 1, state: 'exhausted', usage_error: 'unavailable' }, { key_index: 2, state: 'ready', usage: { remaining: 8 } }]);
+    expect(usageAuths).toEqual(['Bearer beta']);
+
+    // After TTL expires, exhausted state resets and key #1 is tried again; if all keys return 432, returns 432 response.
+    now += 600_000;
+    await pool.send(request);
+    expect(keys).toEqual(['alpha', 'beta', 'beta', 'alpha', 'beta']);
+
+    const all432 = new KeyScheduler('tavily.default', { provider_id: 'tavily', enabled: true, key_strategy: 'round-robin', options: {} }, { credential_slot_id: 'tavily.default', provider_id: 'tavily', value: 'alpha', values: ['alpha', 'beta'], worker_grant: { kind: 'environment', name: 'NB_SEARCH_TAVILY_API_KEY' } }, { send: async <T>() => ({ status: 432, body: {} as T }) }, () => new Date(now));
+    expect((await all432.send(request)).status).toBe(432);
+
+    // Non-Tavily providers do not treat HTTP 432 as key exhaustion.
+    const exaKeys: string[] = [];
+    const exaPool = new KeyScheduler('exa.default', { provider_id: 'exa', enabled: true, key_strategy: 'priority', options: {} }, { credential_slot_id: 'exa.default', provider_id: 'exa', value: 'alpha', values: ['alpha', 'beta'], worker_grant: { kind: 'environment', name: 'NB_SEARCH_EXA_API_KEY' } }, { send: async <T>(input: HttpRequest) => { const key = input.headers?.['x-api-key'] ?? ''; exaKeys.push(key); return { status: 432, body: {} as T }; } }, () => new Date(now));
+    expect((await exaPool.send({ url: 'https://api.exa.ai/search', method: 'POST', headers: { 'x-api-key': 'alpha' }, body: { query: 'test' }, signal })).status).toBe(432);
+    expect(exaKeys).toEqual(['alpha']);
+  });
   it('retries injected transport connection TypeErrors', async () => {
     let calls = 0;
     const send: HttpTransport['send'] = async <T>() => { if (++calls === 1) throw new TypeError('connection reset'); return ok<T>(); };

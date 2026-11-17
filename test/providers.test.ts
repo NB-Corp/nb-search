@@ -41,7 +41,7 @@ describe('provider wire adapters', () => {
     expect(tavilyTransport.requests[0]).toMatchObject({ headers: { Authorization: 'Bearer secret' }, body: { query: 'query', max_results: 3, include_answer: 'advanced', include_published_date: true } });
   });
 
-  it.each([[401, 'PROVIDER_AUTH', false], [429, 'PROVIDER_RATE_LIMIT', true], [500, 'PROVIDER_UNAVAILABLE', true], [503, 'PROVIDER_UNAVAILABLE', true]] as const)('maps HTTP %s to %s', async (status, code, retryable) => {
+  it.each([[401, 'PROVIDER_AUTH', false], [402, 'PROVIDER_UNAVAILABLE', false], [429, 'PROVIDER_RATE_LIMIT', true], [432, 'PROVIDER_UNAVAILABLE', false], [500, 'PROVIDER_UNAVAILABLE', true], [503, 'PROVIDER_UNAVAILABLE', true]] as const)('maps HTTP %s to %s', async (status, code, retryable) => {
     const provider = new TavilyProvider({ apiKey: 'secret', transport: new CaptureTransport({ status, body: {} }) });
     await expect(provider.search(request())).rejects.toMatchObject({ code, retryable, provider: 'tavily' });
   });

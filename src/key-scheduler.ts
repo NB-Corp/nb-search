@@ -71,7 +71,7 @@ export class KeyScheduler implements HttpTransport {
           }
           if (response.status === 401 || response.status === 403) { state.invalid = true; lastResponse = response; break; }
           if (response.status === 429) { state.cooldownUntil = this.clock().getTime() + retryAfter(response.headers, this.clock); lastResponse = response; break; }
-          if (response.status === 402) { state.exhausted = true; state.cache = { used: null, limit: null, remaining: null, checkedAt: this.clock().getTime(), error: 'unavailable' }; lastResponse = response; break; }
+          if (response.status === 402 || (this.instance.provider_id === 'tavily' && response.status === 432)) { state.exhausted = true; state.cache = { used: null, limit: null, remaining: null, checkedAt: this.clock().getTime(), error: 'unavailable' }; lastResponse = response; break; }
           if (response.status >= 500 && response.status <= 599) {
             lastResponse = response;
             if (attempt < MAX_RETRIES) { await this.backoff(attempt, request.signal); continue; }

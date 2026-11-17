@@ -61,8 +61,9 @@ describe('fetch provider adapters', () => {
     ['tavily', (transport: JsonTransport) => new TavilyExtractFetchProvider({ apiKey: 'secret', transport })],
     ['exa', (transport: JsonTransport) => new ExaContentsFetchProvider({ apiKey: 'secret', transport })],
     ['firecrawl', (transport: JsonTransport) => new FirecrawlScrapeFetchProvider({ apiKey: 'secret', transport })],
-  ] as const)('maps %s upstream errors to FETCH_HTTP_ERROR', async (_name, create) => {
-    for (const status of [404, 429, 500]) await expect(create(new CaptureTransport({ status, body: {} })).fetch(request())).rejects.toMatchObject({ code: 'FETCH_HTTP_ERROR', retryable: status === 429 || status >= 500, data: { status } });
+  ] as const)('maps %s upstream errors to FETCH_HTTP_ERROR', async (name, create) => {
+    const statuses = name === 'tavily' ? [402, 404, 429, 432, 500] : [404, 429, 500];
+    for (const status of statuses) await expect(create(new CaptureTransport({ status, body: {} })).fetch(request())).rejects.toMatchObject({ code: 'FETCH_HTTP_ERROR', retryable: status === 429 || status >= 500, data: { status } });
   });
 
   it('falls back to the free Jina reader when configured quality rules reject direct content', async () => {
