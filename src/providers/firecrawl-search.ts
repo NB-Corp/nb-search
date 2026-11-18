@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { FIRECRAWL_ORIGIN } from '../provider-origins.ts';
 import { resolveOperationUrl } from '../providers.ts';
 import type { HttpTransport } from '../transport.ts';
 import type { CredentialSlotId, ProviderInstanceId, ProviderResult, ProviderSearchRequest, SearchProvider } from '../types.ts';
@@ -38,7 +39,7 @@ export class FirecrawlSearchProvider implements SearchProvider {
   constructor(private readonly options: FirecrawlSearchProviderOptions) {
     this.provider_instance_id = options.providerInstanceId ?? 'firecrawl.default';
     this.credential_slot_id = options.credentialSlotId;
-    this.endpoint = resolveOperationUrl(options.baseUrl ?? 'https://api.firecrawl.dev', '/v2/search');
+    this.endpoint = resolveOperationUrl(options.baseUrl ?? FIRECRAWL_ORIGIN, '/v2/search');
     this.authorization = `Bearer ${options.apiKey}`;
     this.redactions = [options.apiKey, this.authorization, this.endpoint];
   }

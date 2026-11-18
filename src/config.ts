@@ -24,7 +24,7 @@ export function loadConfiguration(env: NodeJS.ProcessEnv = process.env, transpor
 }
 export function configurationFromResolved(resolved: ResolvedConfiguration, transport: JsonTransport = new FetchJsonTransport(), options: LoadConfigurationOptions = {}, env: NodeJS.ProcessEnv = process.env): AppConfiguration {
   const directIo = options.test_only_direct_fetch_io ?? directFetchIoForEnvironment(env);
-  const builtIns = options.test_only_browser_render_io === undefined ? builtInProviderRegistrations(directIo) : builtInProviderRegistrationsForInternalTest(directIo, options.test_only_browser_render_io);
+  const builtIns = options.test_only_browser_render_io === undefined ? builtInProviderRegistrations(directIo, transport) : builtInProviderRegistrationsForInternalTest(directIo, options.test_only_browser_render_io, transport);
   const registry = new ProviderRegistry(builtIns, options.provider_registrations ?? []); const ports = new Map<string, ProviderPorts>(); const keySchedulers = new Map<string, KeyScheduler>(); const zhihuLedger = createZhihuQuotaLedger();
   for (const [instanceId, instance] of Object.entries(resolved.config.provider_instances)) {
     const descriptor = registry.descriptor(instance.provider_id); if (descriptor === undefined || !instance.enabled) continue;

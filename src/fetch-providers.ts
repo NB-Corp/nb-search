@@ -1,7 +1,8 @@
 import { NbSearchError } from './errors.ts';
 import { DirectFetchProvider, type DirectFetchIo } from './fetch-security.ts';
+import { FIRECRAWL_ORIGIN, JINA_READER_ORIGIN } from './provider-origins.ts';
 import { resolveOperationUrl, validateProviderBaseUrl } from './providers.ts';
-import { ResponseLimitError, type HttpTransport } from './transport.ts';
+import { ResponseLimitError, type HttpRequest, type HttpTransport } from './transport.ts';
 import type { FetchProvider, FetchProviderRequest, FetchProviderResult, FetchWarning, ProviderName } from './types.ts';
 
 const WAYBACK_AVAILABLE_ENDPOINT = 'https://archive.org/wayback/available';
@@ -12,21 +13,36 @@ export class JinaReaderFetchProvider implements FetchProvider {
   readonly name = 'jina-reader' as const;
   readonly redactions: readonly string[];
   private readonly baseUrl: string;
-  constructor(private readonly options: RemoteFetchProviderOptions) {
-    this.baseUrl = options.baseUrl ?? 'https://r.jina.ai';
+  private readonly allowAnonymousFallback: boolean;
+  constructor(private readonly options: RemoteFetchProviderOptions & { fallbackTransport?: HttpTransport; allowAnonymousFallback?: boolean }) {
+    this.baseUrl = options.baseUrl ?? JINA_READER_ORIGIN;
     validateProviderBaseUrl(this.baseUrl);
+    const base = new URL(this.baseUrl);
+    this.allowAnonymousFallback = options.allowAnonymousFallback ?? (base.origin === JINA_READER_ORIGIN && /^\/+$/u.test(base.pathname));
     this.redactions = options.apiKey === undefined ? [this.baseUrl] : [options.apiKey, this.baseUrl];
   }
   async fetch(request: FetchProviderRequest): Promise<FetchProviderResult> {
     try {
-      const response = await this.options.transport.send<string>({
-        url: `${this.baseUrl.replace(/\/+$/, '')}/${fetchUrl(request)}`, method: 'GET',
-        headers: { Accept: 'text/plain', ...(this.options.apiKey === undefined ? {} : { Authorization: `Bearer ${this.options.apiKey}` }) },
-        response_type: 'text', max_response_bytes: request.max_response_bytes, signal: request.signal,
-      });
-      assertFetchStatus(response.status, this.name);
-      if (typeof response.body !== 'string') throw malformed(this.name);
-      return normalized(request, fetchUrl(request), response.body, response.headers?.['content-type'] ?? 'text/plain');
+      const source = fetchUrl(request);
+      const anonymous: HttpRequest = {
+        url: `${this.baseUrl.replace(/\/+$/, '')}/${source}`, method: 'GET',
+        headers: { Accept: 'text/plain' }, response_type: 'text', max_response_bytes: request.max_response_bytes, signal: request.signal,
+      };
+      const { apiKey, transport, fallbackTransport = transport } = this.options;
+      const send = async (via: HttpTransport, input: HttpRequest) => {
+        const response = await via.send<string>(input);
+        assertFetchStatus(response.status, this.name);
+        if (typeof response.body !== 'string') throw malformed(this.name);
+        return normalized(request, source, response.body, response.headers?.['content-type'] ?? 'text/plain');
+      };
+      if (apiKey === undefined) return await send(transport, anonymous);
+      try {
+        return await send(transport, { ...anonymous, headers: { ...anonymous.headers, Authorization: `Bearer ${apiKey}` } });
+      } catch (error) {
+        if (!this.allowAnonymousFallback || !isJinaAuthFailure(error)) throw error;
+        request.signal.throwIfAborted();
+        return await send(fallbackTransport, anonymous);
+      }
     } catch (error) { throw fetchProviderError(error, this.name); }
   }
 }
@@ -87,7 +103,7 @@ export class FirecrawlScrapeFetchProvider implements FetchProvider {
   readonly redactions: readonly string[];
   private readonly endpoint: string;
   constructor(private readonly options: RemoteFetchProviderOptions & { apiKey: string }) {
-    this.endpoint = options.baseUrl === undefined ? 'https://api.firecrawl.dev/v2/scrape' : resolveOperationUrl(options.baseUrl, '/v2/scrape');
+    this.endpoint = resolveOperationUrl(options.baseUrl ?? FIRECRAWL_ORIGIN, '/v2/scrape');
     this.redactions = [options.apiKey, this.endpoint];
   }
   async fetch(request: FetchProviderRequest): Promise<FetchProviderResult> {
@@ -135,6 +151,11 @@ function normalized(request: FetchProviderRequest, finalUrl: string, rawContent:
   return { url: fetchUrl(request), final_url: finalUrl, ...(rawTitle === '' ? {} : { title: rawTitle }), content, content_type: mediaType, media_type: mediaType, representation: request.representation, format: 'text', byte_length: byteLength, truncated, warnings };
 }
 function fetchUrl(request: FetchProviderRequest): string { if (request.source.kind !== 'url') throw new NbSearchError('FETCH_PIPELINE_UNSUPPORTED', 'The remote fetch pipeline accepts URL input only.'); return request.source.url; }
+function isJinaAuthFailure(error: unknown): boolean {
+  if (!(error instanceof NbSearchError)) return false;
+  const status = error.data?.['status'];
+  return error.code === 'PROVIDER_AUTH' || (error.code === 'FETCH_HTTP_ERROR' && (status === 401 || status === 402 || status === 403));
+}
 function assertFetchStatus(status: number, provider: ProviderName): void { if (status < 200 || status >= 300) throw fetchHttpError(status, provider); }
 function fetchHttpError(status: number, provider: ProviderName, data: Readonly<Record<string, unknown>> = {}): NbSearchError { return new NbSearchError('FETCH_HTTP_ERROR', `${provider} fetch failed with status ${String(status)}.`, status === 429 || status >= 500, provider, { data: { status, ...data } }); }
 function businessFailure(provider: ProviderName, data?: Readonly<Record<string, unknown>>): NbSearchError { return new NbSearchError('PROVIDER_UNAVAILABLE', `${provider} did not return usable fetch content.`, false, provider, data === undefined ? undefined : { data }); }

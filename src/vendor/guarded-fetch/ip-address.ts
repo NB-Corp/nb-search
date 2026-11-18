@@ -17,6 +17,11 @@ function isNonUnicastAddress(address: string): boolean {
   }
 }
 
+/** RFC 2544 benchmark IPv4 addresses can be synthetic DNS tokens behind a proxy. */
+export function isSyntheticDnsIpv4Address(address: string): boolean {
+  return net.isIP(address) === 4 && /^198\.(?:18|19)\./.test(address);
+}
+
 /**
  * IPv4 ranges checked explicitly so classification does not depend on any
  * one library's range table: `0.0.0.0/8` (Linux routes `0.0.0.0` to
@@ -45,7 +50,7 @@ function isUnsafeIpv4Address(v4: string): boolean {
   if (a === 192 && b === 0 && c === 0) {
     return true;
   }
-  if (a === 198 && b >= 18 && b <= 19) {
+  if (isSyntheticDnsIpv4Address(v4)) {
     return true;
   }
   if (a >= 224) {

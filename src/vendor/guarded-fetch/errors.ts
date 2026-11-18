@@ -1,4 +1,6 @@
 // Recovered from guarded-fetch 0.1.5 source map (Apache-2.0); NB Search synthetic-DNS addition where noted.
+import type { UrlBlockedSubReason } from './url-blocked.ts';
+
 /**
  * Error codes for {@link GuardedFetchError}.
  *
@@ -49,6 +51,7 @@ export class GuardedFetchError extends Error {
   readonly hostname?: string;
   readonly url?: string;
   readonly status?: number;
+  readonly subReason?: UrlBlockedSubReason;
 
   constructor(
     code: GuardedFetchErrorCode,
@@ -57,6 +60,7 @@ export class GuardedFetchError extends Error {
       hostname?: string;
       url?: string;
       status?: number;
+      subReason?: UrlBlockedSubReason;
       cause?: unknown;
     } = {},
   ) {
@@ -66,6 +70,7 @@ export class GuardedFetchError extends Error {
     this.hostname = details.hostname;
     this.url = details.url;
     this.status = details.status;
+    this.subReason = details.subReason;
   }
 }
 

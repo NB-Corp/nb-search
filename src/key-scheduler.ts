@@ -2,7 +2,13 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { ProviderInstanceConfig } from './config-schema.ts';
 import type { SecretBinding } from './config-sources.ts';
 import { NbSearchError } from './errors.ts';
-import { resolveOperationUrl } from './providers.ts';
+import { BRAVE_ORIGIN, FIRECRAWL_ORIGIN, JINA_READER_ORIGIN } from './provider-origins.ts';
+import { EXA_SEARCH_URL, TAVILY_SEARCH_URL, resolveOperationUrl } from './providers.ts';
+import { DEFAULT_CONTEXT7_BASE_URL } from './providers/context7.ts';
+import { GITHUB_REPOSITORY_SEARCH_URL } from './providers/github.ts';
+import { DEFAULT_GROK_RESPONSES_URL } from './providers/grok-responses.ts';
+import { PARALLEL_SEARCH_URL } from './providers/parallel.ts';
+import { DEFAULT_ZHIPU_SEARCH_URL } from './providers/zhipu.ts';
 import { DEFAULT_ZHIHU_BASE_URL, ZHIHU_PATHS, ZhihuQuotaTransport, zhihuHeaders, zhihuQuotaMeters, type ZhihuOptions, type ZhihuQuotaLedger } from './providers/zhihu-quota.ts';
 import type { HttpRequest, HttpResponse, HttpTransport } from './transport.ts';
 
@@ -30,16 +36,32 @@ interface KeyState { invalid: boolean; cooldownUntil: number; exhausted: boolean
 const DEFAULT_TTL_MS = 600_000;
 const DEFAULT_COOLDOWN_MS = 60_000;
 const MAX_RETRIES = 2;
+const OFFICIAL_ORIGINS = new Map(Object.entries({
+  brave: BRAVE_ORIGIN,
+  context7: DEFAULT_CONTEXT7_BASE_URL,
+  exa: EXA_SEARCH_URL,
+  firecrawl: FIRECRAWL_ORIGIN,
+  github: GITHUB_REPOSITORY_SEARCH_URL,
+  grok: DEFAULT_GROK_RESPONSES_URL,
+  'jina-reader': JINA_READER_ORIGIN,
+  parallel: PARALLEL_SEARCH_URL,
+  tavily: TAVILY_SEARCH_URL,
+  zhihu: DEFAULT_ZHIHU_BASE_URL,
+  zhipu: DEFAULT_ZHIPU_SEARCH_URL,
+}).map(([id, endpoint]) => [id, new URL(endpoint).origin]));
 
 /** One scheduler per provider instance; all its query and fetch ports share the same key states. */
 export class KeyScheduler implements HttpTransport {
   private readonly keys: readonly string[];
   private readonly redactions: readonly string[];
   private readonly states: KeyState[];
+  private readonly quarantineAuthFailure: boolean;
   private cursor = 0;
   constructor(readonly instanceId: string, readonly instance: ProviderInstanceConfig, credential: SecretBinding, private readonly transport: HttpTransport, private readonly clock: () => Date = () => new Date(), zhihuLedger?: ZhihuQuotaLedger) {
     if (instance.provider_id === 'zhihu') this.transport = new ZhihuQuotaTransport(transport, instance.base_url, instance.options as ZhihuOptions, clock, zhihuLedger);
     this.keys = credential.values ?? [credential.value];
+    // A relay can forward a backend key's failure without rejecting the relay credential itself.
+    this.quarantineAuthFailure = this.keys.length !== 1 || instance.base_url === undefined || new URL(instance.base_url).origin === OFFICIAL_ORIGINS.get(instance.provider_id);
     this.redactions = [...this.keys.flatMap((key) => [key, `Bearer ${key}`]), ...(instance.base_url === undefined || instance.base_url === DEFAULT_ZHIHU_BASE_URL ? [] : [instance.base_url])];
     this.states = this.keys.map(() => ({ invalid: false, cooldownUntil: 0, exhausted: false }));
   }
@@ -63,13 +85,13 @@ export class KeyScheduler implements HttpTransport {
           lastError = undefined;
           const zhihuCode = this.instance.provider_id === 'zhihu' && record(response.body) && typeof response.body['Code'] === 'number' ? response.body['Code'] : 0;
           if (zhihuCode !== 0) {
-            if (zhihuCode === 20001) { state.invalid = true; lastResponse = response; break; }
+            if (zhihuCode === 20001) { state.invalid = this.quarantineAuthFailure; lastResponse = response; break; }
             if (zhihuCode === 30002) { lastResponse = response; break; }
             if (zhihuCode === 30001 || zhihuCode === 40003) { state.cooldownUntil = this.clock().getTime() + retryAfter(response.headers, this.clock); lastResponse = response; break; }
             if (zhihuCode === 90001) { lastResponse = response; if (attempt < MAX_RETRIES) { await this.backoff(attempt, request.signal); continue; } break; }
             return response;
           }
-          if (response.status === 401 || response.status === 403) { state.invalid = true; lastResponse = response; break; }
+          if (response.status === 401 || response.status === 403) { state.invalid = this.quarantineAuthFailure; lastResponse = response; break; }
           if (response.status === 429) { state.cooldownUntil = this.clock().getTime() + retryAfter(response.headers, this.clock); lastResponse = response; break; }
           if (response.status === 402 || (this.instance.provider_id === 'tavily' && response.status === 432)) { state.exhausted = true; state.cache = { used: null, limit: null, remaining: null, checkedAt: this.clock().getTime(), error: 'unavailable' }; lastResponse = response; break; }
           if (response.status >= 500 && response.status <= 599) {
@@ -81,7 +103,7 @@ export class KeyScheduler implements HttpTransport {
         } catch (error) {
           if (request.signal.aborted) throw error;
           if (error instanceof NbSearchError && error.provider === 'zhihu' && !error.retryable && (error.code === 'PROVIDER_AUTH' || error.code === 'PROVIDER_RATE_LIMIT')) {
-            if (error.code === 'PROVIDER_AUTH') state.invalid = true;
+            if (error.code === 'PROVIDER_AUTH') state.invalid = this.quarantineAuthFailure;
             lastResponse = undefined;
             lastError = error;
             break;
@@ -122,7 +144,7 @@ export class KeyScheduler implements HttpTransport {
     const state = this.states[index]!;
     const tavily = this.instance.provider_id === 'tavily';
     const zhihu = this.instance.provider_id === 'zhihu';
-    const origin = this.instance.base_url ?? (zhihu ? DEFAULT_ZHIHU_BASE_URL : tavily ? 'https://api.tavily.com' : 'https://api.firecrawl.dev');
+    const origin = this.instance.base_url ?? (zhihu ? DEFAULT_ZHIHU_BASE_URL : tavily ? new URL(TAVILY_SEARCH_URL).origin : FIRECRAWL_ORIGIN);
     const url = resolveOperationUrl(origin, zhihu ? (this.instance.options['quota_path'] as string | undefined) ?? ZHIHU_PATHS.quota : tavily ? '/usage' : '/v2/team/credit-usage');
     try {
       const response = await this.transport.send({ url, method: 'GET', headers: zhihu ? zhihuHeaders(`Bearer ${this.keys[index]!}`, this.clock()) : { Authorization: `Bearer ${this.keys[index]!}` }, ...(zhihu ? { redirect: 'manual' as const } : {}), response_type: 'json', max_response_bytes: 64_000, signal });

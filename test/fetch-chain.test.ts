@@ -1,4 +1,4 @@
-import { fixtureDirectIo } from './direct-fixture.ts';
+import { fixtureDirectIo, type FixtureResponse } from './direct-fixture.ts';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +9,8 @@ import { NbSearchError } from '../src/errors.ts';
 import type { ProviderRegistration } from '../src/provider-registry.ts';
 import { fetchRunSyncEnvelopeSchema } from '../src/response-schemas.ts';
 import type { FetchProviderResult, PublicErrorCode } from '../src/types.ts';
+import { directFetchIoForEnvironment } from '../src/direct-proxy.ts';
+import type { HttpRequest } from '../src/transport.ts';
 
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
@@ -179,6 +181,60 @@ describe('fetch serial lane chain', () => {
     expect(fetchRunSyncEnvelopeSchema.safeParse(value).success).toBe(true);
   });
 
+  it.each([['198.18.0.1', '198.19.255.254'], ['198.18.0.1', '93.184.216.34']])('falls back after synthetic-only unsafe DNS answers (%s, %s) and never dials direct', async (...addresses) => {
+    const { app, cloudRequests, directCalls } = await dnsChain(addresses);
+    const result = await app.runtime.fetch({ url: 'https://example.com' });
+    expect(result).toMatchObject({
+      status: 'succeeded', documents: [{ source_lane: 'jina.reader' }], lane_outcomes: [
+        { lane: 'direct.fetch', error: { code: 'FETCH_BLOCKED', retryable: false, data: { reason: 'synthetic_dns_without_proxy' } } },
+        { lane: 'jina.reader', state: 'succeeded' },
+      ],
+    });
+    expect(fetchRunSyncEnvelopeSchema.safeParse(result).success).toBe(true);
+    expect(directCalls()).toBe(0);
+    expect(cloudRequests).toEqual([expect.objectContaining({ url: 'https://r.jina.ai/https://example.com' })]);
+  });
+
+  it('reports the synthetic-DNS block and proxy guidance when direct.fetch is the only hop', async () => {
+    const { app, cloudRequests, directCalls } = await dnsChain(['198.18.0.1']);
+    const result = await app.runtime.fetch({ url: 'https://example.com', pipeline: 'direct.fetch' });
+    expect(result).toMatchObject({ status: 'failed', lane_outcomes: [{ error: { code: 'FETCH_BLOCKED', data: { reason: 'synthetic_dns_without_proxy' } } }] });
+    expect(result.hints).toContainEqual({ code: 'FETCH_REMEDIATION_HINT', message: expect.stringContaining('proxy'), data: { retryable: false, reason: 'synthetic_dns_without_proxy' } });
+    expect(cloudRequests).toHaveLength(0);
+    expect(directCalls()).toBe(0);
+  });
+
+  it.each(['127.0.0.1', '10.0.0.1', '172.16.0.1', '192.168.0.1', '100.64.0.1', '169.254.0.1', '::1', 'fc00::1', 'fe80::1'])('stops before cloud fallback when synthetic DNS is mixed with %s', async (privateAddress) => {
+    const { app, cloudRequests, directCalls } = await dnsChain(['198.18.0.1', privateAddress]);
+    expect(await app.runtime.fetch({ url: 'https://example.com' })).toMatchObject({
+      status: 'failed', lane_outcomes: [{ lane: 'direct.fetch', error: { code: 'FETCH_BLOCKED' } }],
+    });
+    expect(cloudRequests).toHaveLength(0);
+    expect(directCalls()).toBe(0);
+  });
+
+  it.each(['https://localhost.', 'https://printer.local.', 'https://service.internal', 'https://gateway'])('never falls back for a local hostname (%s) even with a synthetic DNS answer', async (url) => {
+    const { app, cloudRequests, directCalls } = await dnsChain(['198.18.0.1']);
+    expect(await app.runtime.fetch({ url })).toMatchObject({ status: 'failed', lane_outcomes: [{ lane: 'direct.fetch', error: { code: 'FETCH_BLOCKED' } }] });
+    expect(cloudRequests).toHaveLength(0);
+    expect(directCalls()).toBe(0);
+  });
+
+  it('never falls back for a literal synthetic address or an unsafe redirect', async () => {
+    const { app, cloudRequests, directCalls } = await dnsChain(['93.184.216.34'], { location: 'https://printer.local' });
+    expect(await app.runtime.fetch({ url: 'https://198.18.0.1' })).toMatchObject({ status: 'failed', lane_outcomes: [], error: { code: 'FETCH_BLOCKED' } });
+    expect(await app.runtime.fetch({ url: 'https://example.com' })).toMatchObject({ status: 'failed', lane_outcomes: [{ lane: 'direct.fetch', error: { code: 'FETCH_BLOCKED' } }] });
+    expect(cloudRequests).toHaveLength(0);
+    expect(directCalls()).toBe(1);
+  });
+
+  it('keeps direct.fetch when an explicit proxy is selected for the synthetic address', async () => {
+    const { app, cloudRequests, directCalls } = await dnsChain(['198.18.0.1'], { proxy: 'https://gateway.example.test' });
+    expect(await app.runtime.fetch({ url: 'https://example.com' })).toMatchObject({ status: 'succeeded', documents: [{ source_lane: 'direct.fetch' }] });
+    expect(directCalls()).toBe(1);
+    expect(cloudRequests).toHaveLength(0);
+  });
+
   it('emits FETCH_REMEDIATION_HINT for deterministic terminal 401/404/410 on non-GitHub hosts', async () => {
     for (const status of [401, 404, 410] as const) {
       let second = 0;
@@ -197,6 +253,25 @@ describe('fetch serial lane chain', () => {
     }
   });
 });
+
+async function dnsChain(addresses: string[], options: { location?: string; proxy?: string } = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'nb-search-fake-ip-chain-')); roots.push(root);
+  let direct = 0;
+  const cloudRequests: HttpRequest[] = [];
+  const app = createRuntimeComposition({}, {
+    cwd: root, homeDirectory: root,
+    config: { defaults: { fetch_chain: [{ input_kind: 'url', pipelines: ['direct.fetch', 'jina.reader'] }] } },
+    test_only_direct_fetch_io: {
+      ...directFetchIoForEnvironment(options.proxy === undefined ? {} : { HTTPS_PROXY: options.proxy }),
+      ...fixtureDirectIo({ async lookup() { return addresses; }, fetch(): FixtureResponse {
+        direct++;
+        return options.location === undefined ? { status: 200, headers: { 'content-type': 'text/plain' }, body: 'direct document' } : { status: 302, headers: { location: options.location } };
+      } }),
+    },
+    transport: { async send<T>(input: HttpRequest) { cloudRequests.push(input); return { status: 200, body: 'cloud document' as T }; } },
+  });
+  return { app, cloudRequests, directCalls: () => direct };
+}
 
 type FetchBehavior = (url: string, signal: AbortSignal) => Promise<FetchProviderResult>;
 async function runtime(chain: string[], behaviors: Record<string, FetchBehavior> = {}, options: { quality?: { min_content_chars: number; blocked_markers: string[] }; disabled?: string[]; max_provider_calls?: number; retry_count?: number } = {}) {

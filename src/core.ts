@@ -8,6 +8,7 @@ import { validateLocalSource } from './fetch-sources.ts';
 import { assertAttemptBudget, executeUnits, mergeResultLists, resolveFetchPipelines, type ResolvedFetchSelection, type ResolvedSearchSelection, type UnitResult } from './planner.ts';
 import type { FetchRunSyncEnvelope, Hint, JsonValue, LaneOutcome, LogicalStatus, PublicError, QueryProviderValue, SearchLogicalOutput, SearchResultsOutput, SearchTypedOutput } from './types.ts';
 import { SCHEMA_VERSION } from './types.ts';
+import { HostnameUnsafeSubReason } from './vendor/guarded-fetch/url-blocked.ts';
 
 export class QueryEngine {
   constructor(private readonly app: AppConfiguration, private readonly now: () => Date = () => new Date()) {}
@@ -59,7 +60,8 @@ export class FetchService {
 }
 function fetchFailureAction(error: PublicError): 'fallback' | 'terminal' {
   switch (error.code) {
-    case 'FETCH_BLOCKED': case 'FETCH_CONTENT_TYPE_REJECTED': case 'CANCELLED': case 'DEADLINE_EXCEEDED': case 'BUDGET_EXCEEDED': return 'terminal';
+    case 'FETCH_BLOCKED': return error.provider === 'direct-http' && error.data?.['reason'] === HostnameUnsafeSubReason.SYNTHETIC_DNS_WITHOUT_PROXY ? 'fallback' : 'terminal';
+    case 'FETCH_CONTENT_TYPE_REJECTED': case 'CANCELLED': case 'DEADLINE_EXCEEDED': case 'BUDGET_EXCEEDED': return 'terminal';
     case 'FETCH_HTTP_ERROR': { const status = error.data?.['status']; return status === 401 || status === 404 || status === 410 || error.data?.['reason'] === 'api_error' ? 'terminal' : 'fallback'; }
     case 'QUALITY_GATE_FAILED': case 'FETCH_BYTES_LIMIT': case 'PROVIDER_AUTH': case 'PROVIDER_RATE_LIMIT': case 'PROVIDER_UNAVAILABLE': case 'INTERNAL': return 'fallback';
     default: return 'fallback';
@@ -69,7 +71,15 @@ function aggregateOutcomes<T>(lanes: readonly LaneBinding[], results: readonly U
 function deriveStatus<T>(execution: readonly UnitResult<T>[], outputCount: number): LogicalStatus { const failed = execution.filter((item) => item.state !== 'succeeded'); if (failed.length === 0) return outputCount === 0 ? 'empty' : 'succeeded'; if (outputCount > 0) return 'partial'; if (failed.every((item) => item.state === 'timeout')) return 'timed_out'; if (failed.every((item) => item.state === 'cancelled')) return 'cancelled'; return 'failed'; }
 function errorHint<T>(item: UnitResult<T>): Hint[] { return item.error === undefined ? [] : [{ code: item.error.code, message: item.error.message, data: { lane: item.lane, retryable: item.error.retryable, ...item.error.data } }]; }
 function fetchRemediationHint(rawUrl: string, error: PublicError | undefined): Hint | undefined {
-  if (error === undefined || fetchFailureAction(error) !== 'terminal') return undefined;
+  if (error === undefined) return undefined;
+  if (error.code === 'FETCH_BLOCKED' && fetchFailureAction(error) === 'fallback') {
+    return {
+      code: 'FETCH_REMEDIATION_HINT',
+      message: 'Configure an explicit HTTP(S) or SOCKS proxy for direct.fetch on this URL, or select a cloud fetch pipeline.',
+      data: { retryable: false, reason: HostnameUnsafeSubReason.SYNTHETIC_DNS_WITHOUT_PROXY },
+    };
+  }
+  if (fetchFailureAction(error) !== 'terminal') return undefined;
   if (error.code === 'FETCH_BLOCKED') {
     return {
       code: 'FETCH_REMEDIATION_HINT',

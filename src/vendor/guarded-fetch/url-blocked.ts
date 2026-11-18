@@ -15,6 +15,7 @@ export const HostnameUnsafeSubReason = {
   LOCAL_DOMAIN: 'hostname_local_domain',
   IP_LITERAL_UNSAFE: 'ip_literal_unsafe',
   DNS_UNSAFE_ADDRESS: 'dns_unsafe_address',
+  SYNTHETIC_DNS_WITHOUT_PROXY: 'synthetic_dns_without_proxy',
   DNS_RESOLUTION_FAILED: 'dns_resolution_failed',
   CONNECT_TIME_IP_REJECTED: 'connect_time_ip_rejected',
 } as const;

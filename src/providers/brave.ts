@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { NbSearchError } from '../errors.ts';
+import { BRAVE_ORIGIN } from '../provider-origins.ts';
 import { resolveOperationUrl } from '../providers.ts';
 import type { HttpTransport } from '../transport.ts';
 import type { CredentialSlotId, ProviderInstanceId, ProviderResult, ProviderSearchRequest, SearchProvider } from '../types.ts';
@@ -37,7 +38,7 @@ export class BraveSearchProvider implements SearchProvider {
   constructor(private readonly options: BraveSearchProviderOptions) {
     this.provider_instance_id = options.providerInstanceId ?? 'brave.default';
     this.credential_slot_id = options.credentialSlotId;
-    this.endpoint = resolveOperationUrl(options.baseUrl ?? 'https://api.search.brave.com', '/res/v1/web/search');
+    this.endpoint = resolveOperationUrl(options.baseUrl ?? BRAVE_ORIGIN, '/res/v1/web/search');
     this.redactions = [options.apiKey, this.endpoint];
   }
 

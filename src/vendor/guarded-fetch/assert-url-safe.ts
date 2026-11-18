@@ -127,7 +127,7 @@ export async function assertUrlIsSafeToFetch(
     throw new GuardedFetchError(
       code,
       opaqueErrors ? OPAQUE_ERROR_MESSAGE : publicMessage,
-      details,
+      { ...details, subReason },
     );
   };
 

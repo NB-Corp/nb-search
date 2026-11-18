@@ -3,7 +3,7 @@ import type { LookupAddress } from 'node:dns';
 import { lookup } from 'node:dns/promises';
 import net from 'node:net';
 
-import { isAddressUnsafeForServerSideFetch } from './ip-address.ts';
+import { isAddressUnsafeForServerSideFetch, isSyntheticDnsIpv4Address } from './ip-address.ts';
 import {
   HostnameUnsafeSubReason,
   type HostnameUnsafeSubReason as HostnameUnsafeSubReasonType,
@@ -45,10 +45,11 @@ export async function checkHostnameSafetyForServerSideFetch(
   if (!host) {
     return { safe: false, subReason: HostnameUnsafeSubReason.INVALID };
   }
-  if (host === 'localhost' || host.endsWith('.localhost')) {
+  const dnsName = host.replace(/\.$/, '');
+  if (dnsName === 'localhost' || dnsName.endsWith('.localhost')) {
     return { safe: false, subReason: HostnameUnsafeSubReason.LOCALHOST };
   }
-  if (host.endsWith('.local')) {
+  if (dnsName.endsWith('.local')) {
     return { safe: false, subReason: HostnameUnsafeSubReason.LOCAL_DOMAIN };
   }
 
@@ -75,12 +76,15 @@ export async function checkHostnameSafetyForServerSideFetch(
     };
   }
 
-  if (
-    addresses.some(({ address }) => isAddressUnsafeForServerSideFetch(address) && !allowSyntheticDnsAddress?.(address, targetUrl!))
-  ) {
+  const unsafe = addresses.filter(({ address }) => isAddressUnsafeForServerSideFetch(address));
+  if (unsafe.some(({ address }) => !allowSyntheticDnsAddress?.(address, targetUrl!))) {
+    // Only public hostnames blocked exclusively by the benchmark range may fall back.
+    const publicName = dnsName.includes('.') && !/(?:^|\.)(?:local|localhost|internal|lan|home|home\.arpa|localdomain|test|example|invalid|onion|alt)$/.test(dnsName);
     return {
       safe: false,
-      subReason: HostnameUnsafeSubReason.DNS_UNSAFE_ADDRESS,
+      subReason: publicName && unsafe.every(({ address }) => isSyntheticDnsIpv4Address(address))
+        ? HostnameUnsafeSubReason.SYNTHETIC_DNS_WITHOUT_PROXY
+        : HostnameUnsafeSubReason.DNS_UNSAFE_ADDRESS,
     };
   }
 

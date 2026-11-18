@@ -6,8 +6,8 @@ import type { ProviderInstanceConfig } from '../src/config-schema.ts';
 
 const signal = new AbortController().signal;
 const request: HttpRequest = { url: 'https://api.tavily.com/search', method: 'POST', body: { api_key: 'alpha', query: 'test' }, signal };
-function scheduler(keys: string[], strategy: 'round-robin' | 'priority', send: HttpTransport['send'], now = () => new Date('2026-01-01T00:00:00Z')) {
-  const instance: ProviderInstanceConfig = { provider_id: 'tavily', enabled: true, key_strategy: strategy, options: {} };
+function scheduler(keys: string[], strategy: 'round-robin' | 'priority', send: HttpTransport['send'], now = () => new Date('2026-01-01T00:00:00Z'), base_url?: string) {
+  const instance: ProviderInstanceConfig = { provider_id: 'tavily', enabled: true, key_strategy: strategy, options: {}, base_url };
   return new KeyScheduler('tavily.default', instance, { credential_slot_id: 'tavily.default', provider_id: 'tavily', value: keys[0]!, values: keys, worker_grant: { kind: 'environment', name: 'NB_SEARCH_TAVILY_API_KEY' } }, { send }, now);
 }
 function ok<T>(): HttpResponse<T> { return { status: 200, body: { results: [] } as T }; }
@@ -36,6 +36,42 @@ describe('provider key scheduling', () => {
     const pool = scheduler(['alpha', 'beta'], 'priority', send);
     expect((await pool.send(request)).status).toBe(200);
     await pool.send(request);
+    expect(keys).toEqual(['alpha', 'beta', 'beta']);
+  });
+  it.each([401, 403])('returns a relay HTTP %s without invalidating its only token', async (status) => {
+    const base = 'https://gateway.example.test/tavily';
+    const response = { status, body: { detail: 'upstream authentication failure' } };
+    const requests: HttpRequest[] = [];
+    const send: HttpTransport['send'] = async <T>(input: HttpRequest) => {
+      requests.push(input);
+      return requests.length === 1 ? { ...response, body: response.body as T } : ok<T>();
+    };
+    const pool = scheduler(['YOUR_API_KEY'], 'priority', send, undefined, base);
+    const gatewayRequest = { ...request, url: `${base}/search`, body: { api_key: 'YOUR_API_KEY', query: 'test' } };
+    expect(await pool.send(gatewayRequest)).toEqual(response);
+    expect(await pool.send(gatewayRequest)).toMatchObject({ status: 200 });
+    expect(requests).toMatchObject([gatewayRequest, gatewayRequest]);
+  });
+  it.each([undefined, 'https://API.TAVILY.COM:443/prefix'])('still invalidates a single official key (base URL %s)', async (base) => {
+    let sent = 0;
+    const send: HttpTransport['send'] = async <T>() => { sent++; return { status: 401, body: {} as T }; };
+    const pool = scheduler(['alpha'], 'priority', send, undefined, base);
+    expect((await pool.send(request)).status).toBe(401);
+    await expect(pool.send(request)).rejects.toMatchObject({ code: 'PROVIDER_AUTH' });
+    expect(sent).toBe(1);
+  });
+  it('still invalidates failing keys in a multi-key relay pool', async () => {
+    const base = 'https://gateway.example.test/tavily';
+    const keys: unknown[] = [];
+    const send: HttpTransport['send'] = async <T>(input: HttpRequest) => {
+      const key = (input.body as { api_key: string }).api_key;
+      keys.push(key);
+      return key === 'alpha' ? { status: 403, body: {} as T } : ok<T>();
+    };
+    const pool = scheduler(['alpha', 'beta'], 'priority', send, undefined, base);
+    const gatewayRequest = { ...request, url: `${base}/search` };
+    expect((await pool.send(gatewayRequest)).status).toBe(200);
+    expect((await pool.send(gatewayRequest)).status).toBe(200);
     expect(keys).toEqual(['alpha', 'beta', 'beta']);
   });
   it('cools a 429 key using Retry-After and restores it after the window', async () => {

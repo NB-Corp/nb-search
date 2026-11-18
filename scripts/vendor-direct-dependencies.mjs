@@ -28,12 +28,52 @@ for (let index = 0; index < map.sources.length; index++) {
   if (typeof source !== 'string') throw new Error('Source content missing: ' + name)
   if (name === 'hostname-safety.ts') {
     source = replace(source, '  hostname: string,\n): Promise<HostnameSafetyResult>', '  hostname: string,\n  targetUrl?: URL,\n  allowSyntheticDnsAddress?: (address: string, target: URL) => boolean,\n): Promise<HostnameSafetyResult>')
-    source = replace(source, 'addresses.some(({ address }) => isAddressUnsafeForServerSideFetch(address))', 'addresses.some(({ address }) => isAddressUnsafeForServerSideFetch(address) && !allowSyntheticDnsAddress?.(address, targetUrl!))')
+    source = replace(source, 'import { isAddressUnsafeForServerSideFetch }', 'import { isAddressUnsafeForServerSideFetch, isSyntheticDnsIpv4Address }')
+    source = replace(source, "  if (host === 'localhost' || host.endsWith('.localhost')) {", "  const dnsName = host.replace(/\\.$/, '');\n  if (dnsName === 'localhost' || dnsName.endsWith('.localhost')) {")
+    source = replace(source, "if (host.endsWith('.local'))", "if (dnsName.endsWith('.local'))")
+    source = replace(source, `  if (
+    addresses.some(({ address }) => isAddressUnsafeForServerSideFetch(address))
+  ) {
+    return {
+      safe: false,
+      subReason: HostnameUnsafeSubReason.DNS_UNSAFE_ADDRESS,
+    };
+  }`, `  const unsafe = addresses.filter(({ address }) => isAddressUnsafeForServerSideFetch(address));
+  if (unsafe.some(({ address }) => !allowSyntheticDnsAddress?.(address, targetUrl!))) {
+    // Only public hostnames blocked exclusively by the benchmark range may fall back.
+    const publicName = dnsName.includes('.') && !/(?:^|\\.)(?:local|localhost|internal|lan|home|home\\.arpa|localdomain|test|example|invalid|onion|alt)$/.test(dnsName);
+    return {
+      safe: false,
+      subReason: publicName && unsafe.every(({ address }) => isSyntheticDnsIpv4Address(address))
+        ? HostnameUnsafeSubReason.SYNTHETIC_DNS_WITHOUT_PROXY
+        : HostnameUnsafeSubReason.DNS_UNSAFE_ADDRESS,
+    };
+  }`)
+  }
+  if (name === 'ip-address.ts') {
+    source = replace(source, '/**\n * IPv4 ranges', `/** RFC 2544 benchmark IPv4 addresses can be synthetic DNS tokens behind a proxy. */
+export function isSyntheticDnsIpv4Address(address: string): boolean {
+  return net.isIP(address) === 4 && /^198\\.(?:18|19)\\./.test(address);
+}
+
+/**
+ * IPv4 ranges`)
+    source = replace(source, 'a === 198 && b >= 18 && b <= 19', 'isSyntheticDnsIpv4Address(v4)')
+  }
+  if (name === 'url-blocked.ts') {
+    source = replace(source, "  DNS_UNSAFE_ADDRESS: 'dns_unsafe_address',", "  DNS_UNSAFE_ADDRESS: 'dns_unsafe_address',\n  SYNTHETIC_DNS_WITHOUT_PROXY: 'synthetic_dns_without_proxy',")
+  }
+  if (name === 'errors.ts') {
+    source = replace(source, '/**\n * Error codes', "import type { UrlBlockedSubReason } from './url-blocked';\n\n/**\n * Error codes")
+    source = replace(source, '  readonly status?: number;', '  readonly status?: number;\n  readonly subReason?: UrlBlockedSubReason;')
+    source = replace(source, '      status?: number;', '      status?: number;\n      subReason?: UrlBlockedSubReason;')
+    source = replace(source, '    this.status = details.status;', '    this.status = details.status;\n    this.subReason = details.subReason;')
   }
   if (name === 'assert-url-safe.ts') {
     source = replace(source, '  skipSsrfCheckForAllowedHosts?: boolean;', '  skipSsrfCheckForAllowedHosts?: boolean;\n\n  /** NB Search: permit synthetic hostname DNS tokens only on the selected proxy route. */\n  allowSyntheticDnsAddress?: (address: string, target: URL) => boolean;')
     source = replace(source, '    skipSsrfCheckForAllowedHosts = false,', '    skipSsrfCheckForAllowedHosts = false,\n    allowSyntheticDnsAddress,')
     source = replace(source, 'checkHostnameSafetyForServerSideFetch(lookupHost)', 'checkHostnameSafetyForServerSideFetch(lookupHost, url, allowSyntheticDnsAddress)')
+    source = replace(source, '      details,\n    );', '      { ...details, subReason },\n    );')
   }
   if (name === 'guarded-fetch.ts') {
     source = replace(source, '    skipSsrfCheckForAllowedHosts,', '    skipSsrfCheckForAllowedHosts,\n    allowSyntheticDnsAddress,')

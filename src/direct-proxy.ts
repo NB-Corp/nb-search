@@ -1,12 +1,10 @@
 // Mechanically recovered from accepted next.7 app-xlqMoSP5.mjs:3412–3454; type annotations restored.
-import { isIP } from 'node:net';
 import { Agent, ProxyAgent } from 'undici';
-import ipaddr from 'ipaddr.js';
+import { isSyntheticDnsIpv4Address } from './vendor/guarded-fetch/ip-address.ts';
 import { createGuardedDispatcher } from './vendor/guarded-fetch/index.ts';
 import { getProxyForUrl } from './vendor/proxy-from-env.ts';
 import type { DirectFetchIo } from './direct-acquisition.ts';
 
-const syntheticRange = ipaddr.parseCIDR('198.18.0.0/15');
 export function directFetchIoForEnvironment(env: NodeJS.ProcessEnv): DirectFetchIo {
   const captured = Object.freeze(Object.fromEntries([
     'http_proxy', 'HTTP_PROXY', 'https_proxy', 'HTTPS_PROXY',
@@ -29,7 +27,7 @@ export function directFetchIoForEnvironment(env: NodeJS.ProcessEnv): DirectFetch
       } });
     },
     allowSyntheticDnsAddress(address, target) {
-      return selectedProxy(target) !== undefined && isIP(address) === 4 && ipaddr.parse(address).match(syntheticRange);
+      return selectedProxy(target) !== undefined && isSyntheticDnsIpv4Address(address);
     },
   };
 }

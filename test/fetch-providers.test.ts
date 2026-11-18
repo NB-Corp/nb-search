@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createRuntimeComposition } from '../src/app.ts';
+import { NbSearchError } from '../src/errors.ts';
 import { ExaContentsFetchProvider, FirecrawlScrapeFetchProvider, JinaReaderFetchProvider, TavilyExtractFetchProvider } from '../src/fetch-providers.ts';
 
 import type { JsonRequest, JsonResponse, JsonTransport } from '../src/transport.ts';
@@ -17,6 +18,44 @@ describe('fetch provider adapters', () => {
   it('normalizes Jina Reader text and sends an optional credential header', async () => {
     const transport = new CaptureTransport({ status: 200, body: 'reader content', headers: { 'content-type': 'text/plain; charset=utf-8' } }); const provider = new JinaReaderFetchProvider({ apiKey: 'jina-secret', transport }); const value = await provider.fetch(request());
     expect(transport.requests[0]).toMatchObject({ url: 'https://r.jina.ai/https://example.com/page', method: 'GET', headers: { Accept: 'text/plain', Authorization: 'Bearer jina-secret' }, response_type: 'text' }); expect(value).toMatchObject({ content: 'reader content', final_url: 'https://example.com/page', content_type: 'text/plain', format: 'text', truncated: false });
+  });
+
+  it.each([401, 402, 403])('keeps the configured Jina lane usable after a keyed HTTP %s', async (status) => {
+    const root = await mkdtemp(join(tmpdir(), 'nb-search-jina-auth-')); roots.push(root);
+    const requests: JsonRequest[] = [];
+    const transport: JsonTransport = { async send<T>(input: JsonRequest) {
+      requests.push(input);
+      return input.headers?.['Authorization'] === undefined ? { status: 200, body: 'anonymous reader' as T } : { status, body: '' as T };
+    } };
+    const app = createRuntimeComposition({ NB_SEARCH_JINA_API_KEY: 'YOUR_API_KEY' }, { cwd: root, homeDirectory: root, transport });
+    for (let call = 0; call < 2; call += 1) {
+      expect(await app.runtime.fetch({ url: 'https://example.com/page', pipeline: 'jina.reader' })).toMatchObject({
+        status: 'succeeded', documents: [{ source_lane: 'jina.reader', content: 'anonymous reader' }],
+      });
+    }
+    expect(requests.map((input) => input.headers)).toEqual([
+      { Accept: 'text/plain', Authorization: 'Bearer YOUR_API_KEY' }, { Accept: 'text/plain' }, { Accept: 'text/plain' },
+    ]);
+  });
+
+  it('uses the separate fallback transport exactly once when the keyed transport throws PROVIDER_AUTH', async () => {
+    const fallbackTransport = new CaptureTransport({ status: 403, body: 'anonymous access unavailable' });
+    const transport: JsonTransport = { async send() { throw new NbSearchError('PROVIDER_AUTH', 'No usable provider key remains.'); } };
+    const provider = new JinaReaderFetchProvider({ apiKey: 'YOUR_API_KEY', baseUrl: 'https://r.jina.ai:443/', transport, fallbackTransport });
+    await expect(provider.fetch(request())).rejects.toMatchObject({ code: 'FETCH_HTTP_ERROR', data: { status: 403 } });
+    expect(fallbackTransport.requests).toEqual([expect.objectContaining({ headers: { Accept: 'text/plain' }, signal, max_response_bytes: 4096 })]);
+  });
+
+  it('keeps auth on custom Jina endpoints unless explicitly allowed, and does not retry unrelated errors', async () => {
+    const fallbackTransport = new CaptureTransport({ status: 200, body: 'anonymous reader' });
+    const transport = new CaptureTransport({ status: 401, body: 'authentication failed' });
+    const baseUrl = 'https://gateway.example.test/reader';
+    const options = { transport, fallbackTransport, baseUrl, apiKey: 'YOUR_API_KEY' };
+    await expect(new JinaReaderFetchProvider(options).fetch(request())).rejects.toMatchObject({ code: 'FETCH_HTTP_ERROR', data: { status: 401 } });
+    await expect(new JinaReaderFetchProvider({ ...options, baseUrl: undefined, transport: new CaptureTransport({ status: 404, body: '' }) }).fetch(request())).rejects.toMatchObject({ code: 'FETCH_HTTP_ERROR', data: { status: 404 } });
+    expect(fallbackTransport.requests).toHaveLength(0);
+    await expect(new JinaReaderFetchProvider({ ...options, allowAnonymousFallback: true }).fetch(request())).resolves.toMatchObject({ content: 'anonymous reader' });
+    expect(fallbackTransport.requests).toEqual([expect.objectContaining({ url: `${baseUrl}/https://example.com/page`, headers: { Accept: 'text/plain' } })]);
   });
 
   it('normalizes Tavily Extract and sends the extract request', async () => {
