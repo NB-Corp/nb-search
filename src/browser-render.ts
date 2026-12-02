@@ -8,6 +8,7 @@ import type { Duplex } from 'node:stream';
 import { NbSearchError } from './errors.ts';
 import { htmlToText, isPublicAddress, parsePublicUrl } from './fetch-security.ts';
 import { ResponseLimitError } from './transport.ts';
+import { parseMediaType } from './providers/http-adapter.ts';
 import type { FetchProvider, FetchProviderRequest, FetchProviderResult, FetchWarning } from './types.ts';
 
 export interface BrowserRenderOutput {
@@ -281,7 +282,7 @@ interface PlaywrightWebSocketRoute { close(): Promise<void> }
 interface PlaywrightCdpSession { send(method: string, params?: unknown): Promise<unknown>; on(event: string, handler: (value: { requestId: string; responseStatusCode?: number }) => void): void }
 
 const BROWSER_TEXT_TYPES = new Set(['text/html', 'application/xhtml+xml', 'text/plain']);
-function mediaType(value: string | undefined): string | undefined { const item = value?.split(';')[0]?.trim().toLowerCase(); return item === '' ? undefined : item; }
+function mediaType(value: string | undefined): string | undefined { return parseMediaType(value); }
 function isAttachment(value: string | undefined): boolean { return value?.toLowerCase().includes('attachment') === true; }
 function rejectedContent(provider: string): NbSearchError { return new NbSearchError('FETCH_CONTENT_TYPE_REJECTED', 'The rendered response content type is not allowed.', false, provider); }
 function redirectLimitError(status: number, maxRedirects: number, provider: string): NbSearchError { return new NbSearchError('FETCH_HTTP_ERROR', 'The redirect limit was reached.', false, provider, { data: { status, max_redirects: maxRedirects } }); }

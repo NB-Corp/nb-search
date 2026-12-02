@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import type { ProviderInstanceConfig } from './config-schema.ts';
 import { NbSearchError } from './errors.ts';
 import { resolveExaContentsUrl } from './fetch-providers.ts';
-import { builtInProviderRegistrations, type ProviderDescriptor } from './provider-registry.ts';
+import { builtInProviderRegistrations, ProviderRegistry, type ProviderDescriptor } from './provider-registry.ts';
 import { EXA_SEARCH_URL, resolveGmaOptions, resolveGmaUrl, resolveSearchUrl } from './providers.ts';
 import type { FetchOperationDescriptor, QueryOperationDescriptor } from './types.ts';
 
@@ -29,17 +29,20 @@ export function resolveProviderOperation(providerId: string, operationId: string
   if (!registration || !provider || (!query && !fetch)) throw new NbSearchError('LANE_NOT_REGISTERED', 'Provider operation is not registered.');
   if (!['exa', 'grok-multi-agent', 'script'].includes(providerId)) throw new NbSearchError('CONFIGURATION_ERROR', 'Offline provider operation resolution is not supported for this provider.');
   // Validate original keys before normalizing defaults (unknown options must not disappear).
+  new ProviderRegistry([registration]).validateAuthModes('host', input);
   registration.validate?.('host', input);
   let instance = structuredClone(input);
   let endpoints: string[];
   if (providerId === 'grok-multi-agent') {
     const options = resolveGmaOptions(instance.options);
     instance = { ...instance, options };
-    if (instance.base_url === undefined) throw new NbSearchError('CONFIGURATION_ERROR', 'GMA operation requires a base URL.');
-    endpoints = [resolveGmaUrl(instance.base_url, options.api_mode)];
+    const baseUrl = instance.search_base_url ?? instance.base_url;
+    if (baseUrl === undefined) throw new NbSearchError('CONFIGURATION_ERROR', 'GMA operation requires a base URL.');
+    endpoints = [resolveGmaUrl(baseUrl, options.api_mode)];
   } else if (providerId === 'exa') {
-    endpoints = [operationId === 'contents' ? resolveExaContentsUrl(instance.base_url)
-      : resolveSearchUrl(instance.base_url ?? EXA_SEARCH_URL, instance.options[operationId === 'synthesis' ? 'synthesis_path' : 'search_path'] as string | undefined)];
+    endpoints = [operationId === 'contents'
+      ? resolveExaContentsUrl(instance.fetch_base_url ?? instance.base_url)
+      : resolveSearchUrl(instance.search_base_url ?? instance.base_url ?? EXA_SEARCH_URL, instance.options[operationId === 'synthesis' ? 'synthesis_path' : 'search_path'] as string | undefined)];
   } else {
     instance = { ...instance, options: { module: resolve(instance.options['module'] as string), params: instance.options['params'] ?? {} } };
     endpoints = [];

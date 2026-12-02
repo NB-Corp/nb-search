@@ -19,8 +19,8 @@ export function createNbSearchRemoteClient(options: CreateNbSearchRemoteClientOp
     const parsed = parseRemoteInput(method, input, id); const body = JSON.stringify(parsed);
     if (Buffer.byteLength(body) > requestLimit) throw new NbSearchRemoteError('REQUEST_TOO_LARGE', id);
     if (context.signal?.aborted) throw new NbSearchRemoteError('CANCELLED', id);
-    const deadline = new AbortController(); const timer = setTimeout(() => deadline.abort(), timeout);
-    const signal = context.signal ? AbortSignal.any([context.signal, deadline.signal]) : deadline.signal;
+    const deadlineSignal = AbortSignal.timeout(timeout);
+    const signal = context.signal ? AbortSignal.any([context.signal, deadlineSignal]) : deadlineSignal;
     let response: Response | undefined;
     try {
       response = await fetch(`${base}v1/${method}`, { method: 'POST', headers: { authorization: `Bearer ${options.access_key}`, 'content-type': 'application/json', accept: 'application/json', 'x-nb-search-protocol': REMOTE_PROTOCOL_VERSION, 'x-request-id': id }, body, signal, redirect: 'manual', credentials: 'omit' });
@@ -44,10 +44,10 @@ export function createNbSearchRemoteClient(options: CreateNbSearchRemoteClientOp
       return parseRemoteOutput(method, parsed, data, id);
     } catch (error) {
       if (context.signal?.aborted) throw new NbSearchRemoteError('CANCELLED', id);
-      if (deadline.signal.aborted) throw new NbSearchRemoteError('DEADLINE_EXCEEDED', id, true);
+      if (deadlineSignal.aborted) throw new NbSearchRemoteError('DEADLINE_EXCEEDED', id, true);
       if (error instanceof NbSearchRemoteError) throw error;
       throw new NbSearchRemoteError('TRANSPORT_ERROR', id, true);
-    } finally { clearTimeout(timer); if (response?.body && !response.body.locked) await response.body.cancel().catch(() => {}); }
+    } finally { if (response?.body && !response.body.locked) await response.body.cancel().catch(() => {}); }
   }
   return { search: async (input, context) => await call('search', input, context) as SearchEnvelope, fetch: async (input, context) => await call('fetch', input, context) as FetchEnvelope, capabilities: async (input = {}, context) => await call('capabilities', input, context) as CapabilityEnvelope };
 }

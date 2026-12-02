@@ -1,9 +1,16 @@
 import { NbSearchError } from '../errors.ts';
-import { redactText } from '../redaction.ts';
-import { ResponseLimitError, type JsonTransport } from '../transport.ts';
-import type { Hint, ProviderInstanceId, ProviderName, ProviderResult, ProviderSearchRequest, ProviderSearchResponse, SearchProvider } from '../types.ts';
+import type { JsonTransport } from '../transport.ts';
+import type { Hint, ProviderInstanceId, ProviderResult, ProviderSearchRequest, ProviderSearchResponse, SearchProvider } from '../types.ts';
 import { normalizeUrl } from '../url.ts';
-import { SEARCH_RESPONSE_MAX_BYTES } from './search-adapter.ts';
+import {
+  SEARCH_RESPONSE_MAX_BYTES,
+  assertSearchStatus,
+  isRecord,
+  malformedSearchResponse,
+  normalizedText,
+  resolveEndpointPath,
+  wrapProviderError,
+} from './http-adapter.ts';
 
 export interface SearxngProviderOptions {
   baseUrl: string;
@@ -37,10 +44,10 @@ export class SearxngSearchProvider implements SearchProvider {
         max_response_bytes: SEARCH_RESPONSE_MAX_BYTES,
         signal: request.signal,
       });
-      assertStatus(response.status, this.name, response.headers, this.options.clock);
-      if (!isRecord(response.body) || !Array.isArray(response.body['results'])) throw malformed();
+      assertSearchStatus(response.status, this.name, response.headers, this.options.clock, response.body);
+      if (!isRecord(response.body) || !Array.isArray(response.body['results'])) throw malformedSearchResponse(this.name);
       const unresponsive = normalizeUnresponsive(response.body['unresponsive_engines']);
-      if (response.body['unresponsive_engines'] !== undefined && !Array.isArray(response.body['unresponsive_engines'])) throw malformed();
+      if (response.body['unresponsive_engines'] !== undefined && !Array.isArray(response.body['unresponsive_engines'])) throw malformedSearchResponse(this.name);
       const distribution = new Map<string, number>();
       const results: ProviderResult[] = [];
       for (const item of response.body['results'].slice(0, 100)) {
@@ -50,13 +57,14 @@ export class SearxngSearchProvider implements SearchProvider {
         const engines = engineNames(item);
         for (const engine of engines) distribution.set(engine, (distribution.get(engine) ?? 0) + 1);
         const attribution = engines.join(', ');
-        const snippet = text(item['content']) || text(item['snippet']);
+        const snippet = normalizedText(item['content']) || normalizedText(item['snippet']);
+        const published = normalizedText(item['publishedDate']);
         results.push({
-          title: text(item['title']),
+          title: normalizedText(item['title']),
           url: itemUrl,
           snippet: attribution === '' ? snippet : `[${attribution}]${snippet === '' ? '' : ` ${snippet}`}`,
           ...(attribution === '' ? {} : { metadata: { engine: attribution } }),
-          ...(text(item['publishedDate']) === '' ? {} : { published_at: text(item['publishedDate']) }),
+          ...(published === '' ? {} : { published_at: published }),
         });
         if (results.length >= request.limit) break;
       }
@@ -74,7 +82,7 @@ export class SearxngSearchProvider implements SearchProvider {
       return { results, ...(hints.length === 0 ? {} : { hints }) };
     } catch (error) {
       if (request.signal.aborted) throw error;
-      throw safeError(error, this.name, this.redactions);
+      throw wrapProviderError(error, this.name, this.redactions);
     }
   }
 }
@@ -84,22 +92,13 @@ export function validateSearxngBaseUrl(value: string): void {
 }
 
 export function resolveSearxngUrl(value: string): string {
-  let url: URL;
-  try { url = new URL(value); } catch { throw invalidBaseUrl(); }
-  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.hostname === '' || url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '') throw invalidBaseUrl();
-  const path = url.pathname.replace(/\/+$/, '');
-  url.pathname = path.endsWith('/search') ? path : `${path}/search`;
-  return url.toString();
-}
-
-function invalidBaseUrl(): NbSearchError {
-  return new NbSearchError('CONFIGURATION_ERROR', 'SearXNG base URL must be an HTTP(S) URL without user info, query, or fragment.');
+  return resolveEndpointPath(value, '/search');
 }
 
 function engineNames(item: Record<string, unknown>): string[] {
-  const direct = text(item['engine']);
+  const direct = normalizedText(item['engine']);
   if (direct !== '') return [direct];
-  return Array.isArray(item['engines']) ? [...new Set(item['engines'].map(text).filter(Boolean))] : [];
+  return Array.isArray(item['engines']) ? [...new Set(item['engines'].map(normalizedText).filter(Boolean))] : [];
 }
 
 function normalizeUnresponsive(value: unknown): string[] {
@@ -107,44 +106,8 @@ function normalizeUnresponsive(value: unknown): string[] {
   return value.flatMap((item): string[] => {
     if (typeof item === 'string') return item.trim() === '' ? [] : [item.trim()];
     if (!Array.isArray(item)) return [];
-    const engine = text(item[0]);
-    const reason = text(item[1]);
+    const engine = normalizedText(item[0]);
+    const reason = normalizedText(item[1]);
     return engine === '' ? [] : [`${engine}${reason === '' ? '' : `: ${reason}`}`];
   });
-}
-
-function text(value: unknown): string {
-  return typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim() : '';
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function malformed(): NbSearchError {
-  return new NbSearchError('PROVIDER_UNAVAILABLE', 'searxng returned malformed search content.', false, 'searxng');
-}
-
-function assertStatus(status: number, provider: ProviderName, headers?: Readonly<Record<string, string>>, clock: () => Date = () => new Date()): void {
-  if (status >= 200 && status < 300) return;
-  const data = { status };
-  if (status === 401 || status === 403) throw new NbSearchError('PROVIDER_AUTH', `${provider} authentication failed.`, false, provider, { data });
-  if (status === 429) throw new NbSearchError('PROVIDER_RATE_LIMIT', `${provider} rate limit was reached.`, true, provider, { data, retryAfterMs: retryAfter(headers, clock) });
-  const retryable = status === 408 || status === 425 || status === 500 || status === 502 || status === 503 || status === 504;
-  throw new NbSearchError('PROVIDER_UNAVAILABLE', `${provider} request failed (HTTP ${String(status)}).`, retryable, provider, { data });
-}
-
-function retryAfter(headers: Readonly<Record<string, string>> | undefined, clock: () => Date): number | undefined {
-  const value = Object.entries(headers ?? {}).find(([key]) => key.toLowerCase() === 'retry-after')?.[1];
-  if (value === undefined) return undefined;
-  const seconds = Number(value);
-  if (Number.isFinite(seconds) && seconds >= 0) return Math.round(seconds * 1000);
-  const at = Date.parse(value);
-  return Number.isFinite(at) ? Math.max(0, at - clock().getTime()) : undefined;
-}
-
-function safeError(error: unknown, provider: ProviderName, redactions: readonly string[]): NbSearchError {
-  if (error instanceof ResponseLimitError) return new NbSearchError('PROVIDER_UNAVAILABLE', `${provider} response exceeded the configured limit.`, false, provider, { cause: error, data: { max_response_bytes: error.maximum } });
-  if (error instanceof NbSearchError) return new NbSearchError(error.code, redactText(error.message, redactions), error.retryable, provider, { cause: error, retryAfterMs: error.retryAfterMs, data: error.data });
-  return new NbSearchError('PROVIDER_UNAVAILABLE', `${provider} provider failed.`, true, provider, { cause: error });
 }

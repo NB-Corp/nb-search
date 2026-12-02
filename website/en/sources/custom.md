@@ -1,6 +1,69 @@
-# Custom Sources and Script Lanes
+# Custom Sources, Declarative HTTP & Script Lanes
 
-Bind trusted JS/TS modules directly in static configuration so the standard CLI, MCP, and SDK can use the same custom Results lane. You can also continue to inject a complete `ProviderRegistration` through the SDK.
+In addition to injecting a complete `ProviderRegistration` through the SDK, `nb-search` ships with two built-in extension adapters: declarative `custom-http` for arbitrary search/fetch HTTP APIs, and trusted local JS/TS `script` modules.
+
+## Declarative HTTP provider (`custom-http`)
+
+The built-in `custom-http` adapter provides sync-only `search` (`nb-search.results@1`) and `fetch` (`nb-search.fetch@1`) operations with no default instance. It supports `none | bearer | header | query` authentication, `{{query}}`/`{{url}}`/`{{limit}}` templates, dot-path response extraction, and DNS-pinned SSRF protection enabled by default (`allow_private_network: false`):
+
+```json
+{
+  "schema_version": "4",
+  "credential_slots": {
+    "acme-search.slot": {
+      "provider_id": "custom-http",
+      "env": "ACME_SEARCH_API_KEY"
+    }
+  },
+  "provider_instances": {
+    "acme-search": {
+      "provider_id": "custom-http",
+      "enabled": true,
+      "credential_slot_id": "acme-search.slot",
+      "base_url": "https://api.acme.example",
+      "options": {
+        "auth": { "mode": "bearer" },
+        "search": {
+          "method": "POST",
+          "path": "/v1/search",
+          "body": { "q": "{{query}}", "max_results": "{{limit}}" },
+          "response": {
+            "results_path": "data.items",
+            "title_path": "title",
+            "url_path": "url",
+            "snippet_path": "snippet"
+          }
+        },
+        "fetch": {
+          "method": "POST",
+          "path": "/v1/extract",
+          "body": { "url": "{{url}}" },
+          "response": {
+            "content_path": "markdown",
+            "title_path": "title"
+          }
+        }
+      }
+    }
+  },
+  "lanes": {
+    "acme.search": {
+      "provider_instance_id": "acme-search",
+      "operation_id": "search",
+      "latency": "fast",
+      "cost": "cheap"
+    },
+    "acme.fetch": {
+      "provider_instance_id": "acme-search",
+      "operation_id": "fetch",
+      "latency": "medium",
+      "cost": "cheap"
+    }
+  }
+}
+```
+
+During configuration merging, `options.auth` is replaced atomically (switching `mode` never leaves stale fields behind), and `options.search.body` / `options.fetch.body` are preserved as opaque JSON trees including explicit `null` values. Import `customHttpOptionsSchema` and `getCustomHttpOptionsJsonSchema()` from the package root or `@nb-corp/nb-search/contracts` for form generation or offline validation.
 
 ## Local scripts: available to the CLI and SDK
 

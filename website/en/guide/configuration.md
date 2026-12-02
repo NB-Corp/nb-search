@@ -27,9 +27,15 @@ Standard environment variables cover the runtime base environment and Provider c
 |---|---|---|
 | `NB_SEARCH_HOME` | Configuration and local state directory | `.nb-search` in the user's home directory (`~/.nb-search`) |
 | `NB_SEARCH_CONFIG` | Explicit path to the configuration JSON file | None (reads `$NB_SEARCH_HOME/config.json` by default) |
+| `NB_SEARCH_CONFIG_COMPAT` | Forward-compatibility mode (`strict` or `tolerant`) | `strict` |
 | `NB_SEARCH_JOBS_ROOT` | Root directory for asynchronous job artifacts | `$NB_SEARCH_HOME/jobs` |
 | `NB_SEARCH_RETENTION_HOURS` | Retention period for asynchronous artifacts, in hours | `72` |
 | `NB_SEARCH_LOG_LEVEL` | Log level (`error`, `warn`, `info`, `debug`) | `warn` |
+
+::: tip Forward-compatible loading & split relays (0.6.0)
+- Set `NB_SEARCH_CONFIG_COMPAT=tolerant` (or pass `compat: "tolerant"` in the SDK) to downgrade unknown providers, lanes, or patch fields into structured `ConfigurationWarning[]` and fall back via `defaults.search_lane_fallbacks` instead of failing startup.
+- Built-in split-endpoint adapters accept `search_base_url`, `fetch_base_url`, and `auth_mode` (`"auto"`, `"x-api-key"`, or `"bearer"`), or environment variables `NB_SEARCH_<PROVIDER>_SEARCH_BASE_URL`, `NB_SEARCH_<PROVIDER>_FETCH_BASE_URL`, and `NB_SEARCH_<PROVIDER>_AUTH_MODE`.
+:::
 
 ### Core Provider environment variables
 

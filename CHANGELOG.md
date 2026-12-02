@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.6.0 - 2026-12-03
+
+### Added
+
+- Expanded the built-in catalog to **34 providers** and **55 default lanes** (34 search lanes and 21 fetch pipelines) by adding 14 native search/fetch adapters: **Keenable** (`keenable.search`, `keenable.fetch`), **TinyFish** (`tinyfish.search`, `tinyfish.fetch`), **Perplexity** (`perplexity.search`, `perplexity.context`), **Octen** (`octen.search`, `octen.extract`), **Serper** (`serper.search`, `serper.news`, `serper.scrape`), **Nimbleway** (`nimble.search`, `nimble.extract`), **You.com** (`you.search`, `you.extract`), **Linkup** (`linkup.search`, `linkup.fetch`), **DeepSeek Tools** (`deepseek.search`, `deepseek.fetch`), **Valyu** (`valyu.search`, `valyu.contents`), **Kagi** (`kagi.search`, `kagi.extract`, including `api_version: "v0"` Bot-auth mode), **Bocha** (`bocha.search`), **Hacker News Algolia** (`hackernews.search`, keyless), and **Wikipedia MediaWiki** (`wikipedia.search`, keyless).
+- Added the declarative **`custom-http`** provider (`provider_id: "custom-http"`) for user-defined HTTP search and fetch endpoints with dot-path response mapping, `{{query}}` / `{{url}}` / `{{limit}}` templating, `none | bearer | header | query` auth modes, DNS-pinned SSRF protection via vendored `guardedFetch` by default, atomic `options.auth` merge semantics, and opaque JSON `body` preservation. Exported `customHttpOptionsSchema` and `getCustomHttpOptionsJsonSchema()` from the root and `@nb-corp/nb-search/contracts`.
+- Added the static UI-facing provider metadata catalog (`PROVIDER_METADATA_CATALOG`, `listProviderMetadata()`, `getProviderMetadata()`) covering all 34 built-in providers from both root and `@nb-corp/nb-search/contracts`, keeping `capabilities` compact without embedding JSON Schemas or prose.
+- Added split per-operation endpoints (`search_base_url`, `fetch_base_url`), proxy-friendly `auth_mode: "auto" | "x-api-key" | "bearer"`, `defaults.search_lane_fallbacks`, and forward-compatible tolerant configuration loading (`compat: "tolerant"` or `NB_SEARCH_CONFIG_COMPAT=tolerant`) returning structured `ConfigurationWarning[]`.
+- Upgraded **Parallel** to GA v1 (`/v1/search` and new `parallel.extract` via `/v1/extract`) and **Brave** with `brave.llm-context` (`/res/v1/llm/context`) plus `429 QUOTA_LIMITED` and `X-RateLimit-Reset` classification.
+
+### Changed
+
+- Unified HTTP provider adapters onto a shared `http-adapter` foundation with consistent auth injection, error classification (including Perplexity `401 insufficient_quota` and DeepSeek `/v1/tools/fetch` `403` policy pass-through in `KeyScheduler`), and bounded redirect handling.
+- Modernized runtime internals onto Node.js 24 standard library primitives (`@types/node` `^24.0.0`, `util.MIMEType`, `URLPattern`, `AbortSignal.any`/`timeout`, `Promise.withResolvers`).
+- Kept configuration schema `"4"`, result/fetch/capability envelope schema `"3.0"`, registry schema `"1"`, keyless default `duckduckgo.search`, and default URL fetch chain `direct.fetch -> jina.reader` backward compatible.
+
 ## 0.5.2 - 2026-11-15
 
 ### Added

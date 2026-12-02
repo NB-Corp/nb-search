@@ -1,11 +1,11 @@
 import { z } from 'zod';
 
+import type { ProviderAuthMode } from '../config-schema.ts';
 import { FIRECRAWL_ORIGIN } from '../provider-origins.ts';
-import { resolveOperationUrl } from '../providers.ts';
 import type { HttpTransport } from '../transport.ts';
 import type { CredentialSlotId, ProviderInstanceId, ProviderResult, ProviderSearchRequest, SearchProvider } from '../types.ts';
 import { normalizeUrl } from '../url.ts';
-import { assertSearchStatus, malformedSearchResponse, normalizedText, SEARCH_RESPONSE_MAX_BYTES, searchProviderError } from './search-adapter.ts';
+import { assertSearchStatus, buildAuthHeaders, malformedSearchResponse, normalizedText, resolveEndpointPath, SEARCH_RESPONSE_MAX_BYTES, wrapProviderError } from './http-adapter.ts';
 
 const firecrawlEnvelopeSchema = z.object({
   success: z.literal(true),
@@ -22,6 +22,7 @@ export interface FirecrawlSearchProviderOptions {
   apiKey: string;
   transport: HttpTransport;
   baseUrl?: string;
+  authMode?: ProviderAuthMode;
   providerInstanceId?: ProviderInstanceId;
   credentialSlotId?: CredentialSlotId;
   clock?: () => Date;
@@ -34,14 +35,14 @@ export class FirecrawlSearchProvider implements SearchProvider {
   readonly credential_slot_id?: string;
   readonly redactions: readonly string[];
   private readonly endpoint: string;
-  private readonly authorization: string;
+  private readonly auth: ReturnType<typeof buildAuthHeaders>;
 
   constructor(private readonly options: FirecrawlSearchProviderOptions) {
     this.provider_instance_id = options.providerInstanceId ?? 'firecrawl.default';
     this.credential_slot_id = options.credentialSlotId;
-    this.endpoint = resolveOperationUrl(options.baseUrl ?? FIRECRAWL_ORIGIN, '/v2/search');
-    this.authorization = `Bearer ${options.apiKey}`;
-    this.redactions = [options.apiKey, this.authorization, this.endpoint];
+    this.endpoint = resolveEndpointPath(options.baseUrl ?? FIRECRAWL_ORIGIN, '/v2/search');
+    this.auth = buildAuthHeaders(options.apiKey, { kind: 'header', name: 'Authorization', prefix: 'Bearer ' }, options.authMode);
+    this.redactions = [...new Set([...this.auth.redactions, this.endpoint])];
   }
 
   async search(request: ProviderSearchRequest): Promise<readonly ProviderResult[]> {
@@ -49,19 +50,21 @@ export class FirecrawlSearchProvider implements SearchProvider {
       const response = await this.options.transport.send<unknown>({
         url: this.endpoint,
         method: 'POST',
-        headers: { Authorization: this.authorization, 'Content-Type': 'application/json' },
+        headers: { ...this.auth.headers, 'Content-Type': 'application/json' },
         body: { query: request.query, limit: request.limit, sources: ['web'] },
         response_type: 'json',
         max_response_bytes: SEARCH_RESPONSE_MAX_BYTES,
+        redirect: 'manual',
+        auth_injection: this.auth.auth_injection,
         signal: request.signal,
       });
-      assertSearchStatus(response.status, this.name, response.headers, this.options.clock);
+      assertSearchStatus(response.status, this.name, response.headers, this.options.clock, response.body);
       const parsed = firecrawlEnvelopeSchema.safeParse(response.body);
       if (!parsed.success) throw malformedSearchResponse(this.name, parsed.error);
       return projectResults(parsed.data.data.web, request.limit);
     } catch (error) {
       if (request.signal.aborted) throw error;
-      throw searchProviderError(error, this.name, this.redactions);
+      throw wrapProviderError(error, this.name, this.redactions);
     }
   }
 }

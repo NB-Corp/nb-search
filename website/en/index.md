@@ -18,8 +18,8 @@ hero:
 features:
   - title: Three tools, lean context
     details: MCP ~1.4k tokens. Agent Skill ~110 idle tokens.
-  - title: Start without API keys
-    details: DuckDuckGo, GitHub, Context7, Defuddle, Jina, Wayback.
+  - title: Start keyless, scale to 34 providers
+    details: DuckDuckGo, Hacker News, Wikipedia, GitHub, Context7, Defuddle, Jina, Wayback—plus BYOK search/fetch and declarative custom-http.
   - title: RRF fusion, direct-first fetch
     details: Deduplicated results, source provenance, fewer paid fetches.
   - title: 32-key failover, async jobs

@@ -4,6 +4,7 @@ import { NbSearchError } from './errors.ts';
 import { canonicalFetchUrl } from './fetch-routing-contracts.ts';
 import { extractHtml, projectJson } from './fetch-content.ts';
 import { acquireDirect, type DirectFetchIo } from './direct-acquisition.ts';
+import { parseMediaType } from './providers/http-adapter.ts';
 import { isSafeIpAddress } from './vendor/guarded-fetch/index.ts';
 import type { FetchProvider, FetchProviderRequest, FetchProviderResult, FetchWarning, ProviderName } from './types.ts';
 export type { DirectFetchIo } from './direct-acquisition.ts';
@@ -23,7 +24,7 @@ export class DirectFetchProvider implements FetchProvider {
       if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(decoded)) throw new NbSearchError('FETCH_CONTENT_TYPE_REJECTED', 'The response contains binary data.', false, this.name);
       const current = new URL(response.final_url);
       const json = contentType === 'application/json' || contentType === 'application/ld+json' ? projectJson(decoded, current, response.truncated, request.max_source_bytes, request.representation) : undefined;
-      const projected: { content: string; title?: string } = contentType === 'text/html' || contentType === 'application/xhtml+xml' ? await extractHtml(decoded, current.toString(), request.representation) : json ?? { content: decoded.replace(/\r\n?/g, '\n') };
+      const projected: { content: string; title?: string } = contentType === 'text/html' || contentType === 'application/xhtml+xml' ? await extractHtml(decoded, current.toString(), request.representation, request.blocked_markers) : json ?? { content: decoded.replace(/\r\n?/g, '\n') };
       const maximumChars = Math.min(request.max_content_chars, Number.MAX_SAFE_INTEGER);
       const charTruncated = projected.content.length > maximumChars;
       const content = charTruncated ? projected.content.slice(0, maximumChars) : projected.content;
@@ -65,5 +66,5 @@ function decodeEntities(value: string): string {
     return named[entity.toLowerCase()] ?? '';
   });
 }
-function mediaType(value: string | undefined): string | undefined { const item = value?.split(';')[0]?.trim().toLowerCase(); return item === '' ? undefined : item }
+function mediaType(value: string | undefined): string | undefined { return parseMediaType(value); }
 function blocked(message: string, provider: ProviderName): NbSearchError { return new NbSearchError('FETCH_BLOCKED', message, false, provider) }

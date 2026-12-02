@@ -26,9 +26,15 @@
 |---|---|---|
 | `NB_SEARCH_HOME` | 配置与本地状态目录 | 用户主目录下的 `.nb-search`（`~/.nb-search`） |
 | `NB_SEARCH_CONFIG` | 显式指定配置 JSON 文件路径 | 无（默认读取 `$NB_SEARCH_HOME/config.json`） |
+| `NB_SEARCH_CONFIG_COMPAT` | 向前兼容模式 (`strict` 或 `tolerant`) | `strict` |
 | `NB_SEARCH_JOBS_ROOT` | 异步作业产物存储根目录 | `$NB_SEARCH_HOME/jobs` |
 | `NB_SEARCH_RETENTION_HOURS`| 异步产物保留时间（小时） | `72` |
 | `NB_SEARCH_LOG_LEVEL` | 日志级别 (`error`, `warn`, `info`, `debug`) | `warn` |
+
+::: tip 向前兼容降级与反代拆分（0.6.0）
+- 设置 `NB_SEARCH_CONFIG_COMPAT=tolerant`（或在 SDK 传入 `compat: "tolerant"`）时，跨版本配置中未注册的 provider、lane 或未知补丁字段会降级为结构化 `ConfigurationWarning[]` 并按 `defaults.search_lane_fallbacks` 平滑回退，避免启动中断。
+- 支持拆分的内置源可独立配置 `search_base_url`、`fetch_base_url` 与 `auth_mode`（`"auto"`、`"x-api-key"` 或 `"bearer"`），对应环境变量为 `NB_SEARCH_<PROVIDER>_SEARCH_BASE_URL`、`NB_SEARCH_<PROVIDER>_FETCH_BASE_URL` 与 `NB_SEARCH_<PROVIDER>_AUTH_MODE`。
+:::
 
 ### 核心 Provider 环境变量
 

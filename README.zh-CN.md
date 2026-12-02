@@ -26,7 +26,7 @@
 ## 为什么选择 nb-search？
 
 - **极致省上下文**：仅暴露 `search`、`fetch`、`capabilities` 3 个 MCP 工具（约 1.4k Token），或挂载 Agent Skill（静默约 110 Token），告别 20+ 厂商工具 Schema 挤占窗口。
-- **零配置即用 + 按需 BYOK**：开箱免密运行网页检索（`duckduckgo.search`）、GitHub 仓库发现（`github.repositories`）、框架文档查询（`context7.docs`）与网页提取（`direct.fetch` + `jina.reader`）；需要更高覆盖时按需接入 Exa、Tavily、Brave、Firecrawl、Grok、智谱、SearXNG 或显式启用知乎。
+- **零配置即用 + 34 个内置数据源**：开箱免密运行网页检索（`duckduckgo.search`）、Hacker News（`hackernews.search`）、维基百科（`wikipedia.search`）、GitHub 仓库发现（`github.repositories`）、框架文档查询（`context7.docs`）与网页提取（`direct.fetch` + `jina.reader`）；按需接入 Exa、Tavily、Brave、Firecrawl、Perplexity、Serper、Kagi、博查、DeepSeek、Linkup、Nimble、Octen、You.com、Valyu、Parallel、Keenable、TinyFish、Grok、智谱、SearXNG、可选知乎或声明式 `custom-http` 端点。
 - **多源 RRF 去重融合**：单次请求并行检索多个引擎（`--lanes exa.search,tavily.search,brave.search`），自动完成 URL 规范化去重、倒数排名融合（RRF）与来源归属追踪。
 - **32 密钥池轮转与容灾**：单个环境变量支持逗号分隔配置最多 32 把密钥，自动隔离 `401`/`403` 失效密钥、按 `Retry-After` 冷却 `429` 限流密钥、跳过 `402` 耗尽密钥并对 `5xx` 退避切换。
 - **Direct 优先省额度路由**：静态网页、GitHub Raw/API、npm 与 PyPI 元数据默认优先走本地 Defuddle（`direct.fetch`）解析，遇到 Cloudflare 验证墙明确报错，避免白烧付费抓取积分。
@@ -119,16 +119,16 @@ const catalog = await runtime.capabilities();
 
 ## 支持的数据源
 
-各数据源的完整 Schema、参数与端点约定请参阅[数据源目录](https://nb-corp.github.io/nb-search/sources/)。
+`nb-search` 内置 **34 个数据源适配器**与 **55 条默认通道**（34 条搜索通道 + 21 条抓取管道），另支持声明式 `custom-http` 与本地 `script` 扩展。完整 Schema、参数与端点约定请参阅[数据源目录](https://nb-corp.github.io/nb-search/sources/)。
 
 | 类别 | 内置与可选数据源 | Lane / Pipeline 标识 | 认证方式 |
 | --- | --- | --- | --- |
-| **免密开箱即用** | DuckDuckGo（默认）、GitHub、Context7、Direct Fetch (Defuddle)、Jina Reader、Wayback Machine | `duckduckgo.search`、`github.repositories`、`context7.docs`、`direct.fetch`、`jina.reader`、`wayback.fetch` | 免密钥（可选配 Token/Key 提升 GitHub、Context7、Jina 频控额度） |
-| **BYOK 网页与区域搜索** | Exa、Tavily、Brave、Firecrawl、Parallel、智谱、SearXNG、[知乎 (opt-in)](https://nb-corp.github.io/nb-search/sources/web-search#zhihu) | `exa.search`、`tavily.search`、`brave.search`、`firecrawl.search`、`parallel.search`、`zhipu.search`、`searxng.search`、`zhihu.search`、`zhihu.global` | 服务商 API Key（`searxng.search` 仅需 `base_url`；知乎需显式配置启用） |
-| **BYOK 与浏览器正文读取** | Exa Contents、Tavily Extract、Firecrawl Scrape、OpenAI 兼容提取、Playwright 渲染、本地文件/行内文本 | `exa.contents`、`tavily.extract`、`firecrawl.scrape`、`oac.fetch`、`browser.render`（异步）、`direct.local`（零外发） | 服务商 API Key（`browser.render` 需安装可选依赖 `playwright >= 1.50.0`） |
-| **综合、整站爬取、深度研究与自定义脚本** | Exa / Tavily / Grok / OAC / 可选知乎直达综合、Tavily Crawl、Tavily Research、Grok 多代理研究、本地 [Script](https://nb-corp.github.io/nb-search/sources/custom) | `exa.synthesis`、`tavily.synthesis`、`grok.synthesis`、`grok.x-synthesis`、`oac.synthesis`、`zhihu.synthesis`、`tavily.crawl`、`tavily.research`、`gma.research`、本地 `.js`/`.ts`（[示例](examples/script-lane/config.json)） | 服务商密钥/端点或可信本地脚本模块 |
+| **免密开箱即用** | DuckDuckGo（默认）、Hacker News、Wikipedia、GitHub、Context7、Keenable（公开模式）、Direct Fetch (Defuddle)、Jina Reader、Wayback Machine | `duckduckgo.search`、`hackernews.search`、`wikipedia.search`、`github.repositories`、`context7.docs`、`keenable.search`、`keenable.fetch`、`direct.fetch`、`jina.reader`、`wayback.fetch` | 免密钥（可选配 Token/Key 提升 GitHub、Context7、Jina、Keenable 频控额度） |
+| **BYOK 网页、新闻与区域搜索** | Exa、Tavily、Brave（含 LLM Context）、Firecrawl、Parallel、TinyFish、Perplexity、Octen、Serper（含新闻）、Nimble、You.com、Linkup、DeepSeek、Valyu、Kagi、博查、智谱、SearXNG、[知乎 (opt-in)](https://nb-corp.github.io/nb-search/sources/web-search#zhihu) | `exa.search`、`tavily.search`、`brave.search`、`brave.llm-context`、`firecrawl.search`、`parallel.search`、`tinyfish.search`、`perplexity.search`、`octen.search`、`serper.search`、`serper.news`、`nimble.search`、`you.search`、`linkup.search`、`deepseek.search`、`valyu.search`、`kagi.search`、`bocha.search`、`zhipu.search`、`searxng.search`、`zhihu.search`、`zhihu.global` | 服务商 API Key（支持拆分 `search_base_url`/`fetch_base_url` 与 `auth_mode`；`searxng.search` 仅需 `base_url`；知乎需显式配置启用） |
+| **BYOK 与浏览器正文读取** | Exa Contents、Tavily Extract、Firecrawl Scrape、Parallel Extract、TinyFish Fetch、Perplexity Context、Octen Extract、Serper Scrape、Nimble Extract、You.com Extract、Linkup Fetch、DeepSeek Fetch、Valyu Contents、Kagi Extract、OpenAI 兼容提取、Playwright 渲染、本地文件/行内文本 | `exa.contents`、`tavily.extract`、`firecrawl.scrape`、`parallel.extract`、`tinyfish.fetch`、`perplexity.context`、`octen.extract`、`serper.scrape`、`nimble.extract`、`you.extract`、`linkup.fetch`、`deepseek.fetch`、`valyu.contents`、`kagi.extract`、`oac.fetch`、`browser.render`（异步）、`direct.local`（零外发） | 服务商 API Key（`browser.render` 需安装可选依赖 `playwright >= 1.50.0`） |
+| **综合、整站爬取、深度研究与自定义扩展** | Exa / Tavily / Grok / OAC / 可选知乎直达综合、Tavily Crawl、Tavily Research、Grok 多代理研究、声明式 `custom-http`、本地 [Script](https://nb-corp.github.io/nb-search/sources/custom) | `exa.synthesis`、`tavily.synthesis`、`grok.synthesis`、`grok.x-synthesis`、`oac.synthesis`、`zhihu.synthesis`、`tavily.crawl`、`tavily.research`、`gma.research`、`custom-http`（同步，默认 SSRF 守卫）、本地 `.js`/`.ts`（[示例](examples/script-lane/config.json)） | 服务商密钥/端点、声明式 HTTP 配置或可信本地脚本模块 |
 
-内置有序 URL 路由（`kiki-common-direct@1`）默认将 `raw.githubusercontent.com` 纯文本、`api.github.com` 仓库/README/Release JSON、npm 元数据与 PyPI JSON 固定至仅执行 `direct.fetch`，失败绝不静默追加第三方或付费抓取器，也可通过 `fetch.routing.rules` 自定义顺序链。[URL 路由与宿主契约 →](docs/model-facing-lane-runtime.md#fetch)
+内置有序 URL 路由（`kiki-common-direct@1`）默认将 `raw.githubusercontent.com` 纯文本、`api.github.com` 仓库/README/Release JSON、npm 元数据与 PyPI JSON 固定至仅执行 `direct.fetch`，失败绝不静默追加第三方或付费抓取器，也可通过 `fetch.routing.rules` 自定义顺序链。跨版本共享配置时可设置 `NB_SEARCH_CONFIG_COMPAT=tolerant`（或 `compat: "tolerant"`），将未知 provider/lane 降级为结构化告警并按 `defaults.search_lane_fallbacks` 平滑回退。[URL 路由与宿主契约 →](docs/model-facing-lane-runtime.md#fetch)
 
 ## 多密钥轮转与额度查询
 

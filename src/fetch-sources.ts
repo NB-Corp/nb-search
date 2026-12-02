@@ -3,6 +3,7 @@ import { open, realpath, stat, type FileHandle } from 'node:fs/promises';
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { NbSearchError } from './errors.ts';
 import { htmlToText } from './fetch-security.ts';
+import { parseMediaType } from './providers/http-adapter.ts';
 import type { FetchFileScope, FetchProvider, FetchProviderRequest, FetchProviderResult } from './types.ts';
 
 const TEXT_MEDIA_TYPES = ['text/html', 'text/plain', 'text/markdown'] as const;
@@ -79,7 +80,7 @@ function mediaTypeForFile(path: string, bytes: Uint8Array): string { assertTextB
 function decodeBase64(value: string): Buffer { const bytes = Buffer.from(value, 'base64'); if (bytes.toString('base64') !== value) throw new NbSearchError('INVALID_INPUT', 'content_base64 is not canonical base64.'); return bytes; }
 function assertTextBytes(bytes: Uint8Array): void { decodeText(bytes); }
 function decodeText(bytes: Uint8Array): string { try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch (error) { throw new NbSearchError('FETCH_CONTENT_TYPE_REJECTED', 'The source is not valid UTF-8 text.', false, undefined, { cause: error }); } }
-function assertTextMediaType(value: string): void { if (!TEXT_MEDIA_TYPES.includes(normalizeMediaType(value) as typeof TEXT_MEDIA_TYPES[number])) throw new NbSearchError('FETCH_CONTENT_TYPE_REJECTED', 'The source media type is not supported.'); }
-function normalizeMediaType(value: string): string { return value.split(';')[0]!.trim().toLowerCase(); }
+function assertTextMediaType(value: string): void { const normalized = parseMediaType(value); if (normalized === undefined || !TEXT_MEDIA_TYPES.includes(normalized as typeof TEXT_MEDIA_TYPES[number])) throw new NbSearchError('FETCH_CONTENT_TYPE_REJECTED', 'The source media type is not supported.'); }
+function normalizeMediaType(value: string): string { return parseMediaType(value) ?? ''; }
 function assertSize(size: number, maximum: number): void { if (size > maximum) throw new NbSearchError('FETCH_BYTES_LIMIT', 'Fetch source exceeded the configured byte limit.', false, undefined, { data: { max_source_bytes: maximum } }); }
 function blockedFile(): NbSearchError { return new NbSearchError('FETCH_FILE_BLOCKED', 'The requested file resolves outside its configured scope.'); }

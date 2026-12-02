@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { AppConfiguration, LaneBinding } from './config.ts';
 import type { FetchRunInput, SearchRunInput } from './contracts.ts';
 import { NbSearchError, publicError } from './errors.ts';
+import { parseMediaType } from './providers/http-adapter.ts';
 import { normalizeUrl } from './url.ts';
 import { selectFetchRoute, type FetchRouteDecision } from './fetch-routing-contracts.ts';
 import type { LaneAttempt, PublicError, QueryExecution, ResultProvenance, SearchResult, SearchSelection } from './types.ts';
@@ -21,7 +22,7 @@ export function resolveSearchSelection(input: SearchRunInput, app: AppConfigurat
 }
 export interface ResolvedFetchSelection { source: 'default' | 'pipeline'; lanes: LaneBinding[]; requested?: string; routing?: FetchRouteDecision }
 export function resolveFetchPipelines(input: FetchRunInput, app: AppConfiguration, execution: QueryExecution): ResolvedFetchSelection {
-  const representation = input.representation ?? 'markdown'; const inputKind = input.source.kind; const mediaType = input.source.kind === 'inline_text' || input.source.kind === 'inline_bytes' ? input.source.media_type.split(';')[0]!.trim().toLowerCase() : undefined;
+  const representation = input.representation ?? 'markdown'; const inputKind = input.source.kind; const mediaType = input.source.kind === 'inline_text' || input.source.kind === 'inline_bytes' ? (parseMediaType(input.source.media_type) ?? '') : undefined;
   const chain = app.resolved.config.defaults.fetch_chain?.find((item) => item.input_kind === inputKind && (item.representation ?? representation) === representation);
   const routing = inputKind === 'url' ? selectFetchRoute({ url: input.source.kind === 'url' ? input.source.url : undefined, pipeline: input.pipeline, representation, execution }, app.resolved.config.fetch.routing, chain?.pipelines ?? []) : undefined;
   const ids = input.pipeline === undefined ? routing?.pipelines ?? chain?.pipelines : [input.pipeline];

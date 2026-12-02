@@ -43,6 +43,7 @@ describe('xAI Responses adapter', () => {
       body: { model: 'grok-4.1-fast', input: 'query', stream: false, store: false, tools: [{ type: 'web_search' }] },
       response_type: 'json',
       max_response_bytes: expect.any(Number),
+      redirect: 'manual',
       signal: expect.any(AbortSignal),
     }]);
   });

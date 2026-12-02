@@ -24,6 +24,8 @@ describe('P0 results search adapters', () => {
       url: 'https://api.firecrawl.dev/v2/search', method: 'POST',
       headers: { Authorization: 'Bearer firecrawl-secret', 'Content-Type': 'application/json' },
       body: { query: 'query terms', limit: 2, sources: ['web'] }, response_type: 'json', max_response_bytes: 1_048_576,
+      redirect: 'manual',
+      auth_injection: { kind: 'header', name: 'Authorization', prefix: 'Bearer ' },
       signal: expect.any(AbortSignal),
     }]);
     expect(transport.requests[0]?.body).not.toHaveProperty('scrapeOptions');
@@ -37,6 +39,8 @@ describe('P0 results search adapters', () => {
     expect(transport.requests).toEqual([{
       url: 'https://api.search.brave.com/res/v1/web/search?q=query+terms&count=2', method: 'GET',
       headers: { Accept: 'application/json', 'X-Subscription-Token': 'brave-secret' }, response_type: 'json', max_response_bytes: 1_048_576,
+      redirect: 'manual',
+      auth_injection: { kind: 'header', name: 'X-Subscription-Token' },
       signal: expect.any(AbortSignal),
     }]);
   });

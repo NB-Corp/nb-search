@@ -1,6 +1,69 @@
-# 自定义源与脚本 Lane
+# 自定义源、声明式 HTTP 与脚本 Lane
 
-可以直接在静态配置中绑定可信的 JS/TS 模块，让标准 CLI、MCP 与 SDK 使用同一个自定义 results lane；也可以继续通过 SDK 注入完整 `ProviderRegistration`。
+除 SDK 注入完整 `ProviderRegistration` 外，`nb-search` 内置两种零打包扩展方式：通过声明式 `custom-http` 直接对接任意 HTTP 搜索/抓取 API，或在静态配置中绑定可信的本地 JS/TS `script` 模块。
+
+## 声明式通用 HTTP 源（`custom-http`）
+
+内置适配器 `custom-http` 支持 `search`（`nb-search.results@1`）与 `fetch`（`nb-search.fetch@1`）两个同步操作，不创建默认实例。支持 `none | bearer | header | query` 鉴权模式、`{{query}}`/`{{url}}`/`{{limit}}` 模板以及点路径结果映射，并默认开启 DNS 固定 SSRF 守卫（`allow_private_network: false`）：
+
+```json
+{
+  "schema_version": "4",
+  "credential_slots": {
+    "acme-search.slot": {
+      "provider_id": "custom-http",
+      "env": "ACME_SEARCH_API_KEY"
+    }
+  },
+  "provider_instances": {
+    "acme-search": {
+      "provider_id": "custom-http",
+      "enabled": true,
+      "credential_slot_id": "acme-search.slot",
+      "base_url": "https://api.acme.example",
+      "options": {
+        "auth": { "mode": "bearer" },
+        "search": {
+          "method": "POST",
+          "path": "/v1/search",
+          "body": { "q": "{{query}}", "max_results": "{{limit}}" },
+          "response": {
+            "results_path": "data.items",
+            "title_path": "title",
+            "url_path": "url",
+            "snippet_path": "snippet"
+          }
+        },
+        "fetch": {
+          "method": "POST",
+          "path": "/v1/extract",
+          "body": { "url": "{{url}}" },
+          "response": {
+            "content_path": "markdown",
+            "title_path": "title"
+          }
+        }
+      }
+    }
+  },
+  "lanes": {
+    "acme.search": {
+      "provider_instance_id": "acme-search",
+      "operation_id": "search",
+      "latency": "fast",
+      "cost": "cheap"
+    },
+    "acme.fetch": {
+      "provider_instance_id": "acme-search",
+      "operation_id": "fetch",
+      "latency": "medium",
+      "cost": "cheap"
+    }
+  }
+}
+```
+
+配置合并时，`options.auth` 按整体原子替换（切换 `mode` 不会残留旧字段），`options.search.body` 与 `options.fetch.body` 作为不透明 JSON 树保留显式 `null`。如需在 UI 中生成表单或离线校验，可从根入口或 `@nb-corp/nb-search/contracts` 导入 `customHttpOptionsSchema` 与 `getCustomHttpOptionsJsonSchema()`。
 
 ## 本地脚本：CLI 与 SDK 都可用
 

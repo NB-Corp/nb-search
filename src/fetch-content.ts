@@ -1,9 +1,53 @@
 import { Defuddle } from 'defuddle/node';
 import { parseHTML } from 'linkedom';
 import { NbSearchError } from './errors.ts';
+import { isRecord } from './providers/http-adapter.ts';
 import type { FetchRepresentation, FetchWarning } from './types.ts';
 
-export async function extractHtml(value: string, finalUrl: string | undefined, representation: FetchRepresentation): Promise<{ content: string; title?: string }> {
+const SPA_SOFT_BLOCK_MIN_HTML_BYTES = 15 * 1024;
+const SPA_SOFT_BLOCK_SCAN_LIMIT = 512 * 1024;
+const SPA_SOFT_BLOCK_MAX_VISIBLE_CHARS = 2_000;
+const BUILTIN_SPA_SOFT_BLOCK_MARKERS = [
+  "you've been blocked",
+  'you have been blocked',
+  'whoa there, pardner',
+  'verify you are human',
+  'cf-challenge',
+  'cf-mitigated',
+  '__cf_chl',
+  'just a moment',
+  'px-captcha',
+  'please enable cookies',
+] as const;
+
+export function assertNoSpaSoftBlock(rawHtml: string, blockedMarkers: readonly string[] = []): void {
+  if (Buffer.byteLength(rawHtml, 'utf8') <= SPA_SOFT_BLOCK_MIN_HTML_BYTES) return;
+  const stripped = rawHtml
+    .slice(0, SPA_SOFT_BLOCK_SCAN_LIMIT)
+    .replace(/<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  const lower = stripped.toLowerCase();
+  if (blockedMarkers.some((marker) => marker.length > 0 && lower.includes(marker.toLowerCase()))) {
+    throw new NbSearchError('QUALITY_GATE_FAILED', 'Fetched HTML matched a blocked marker after stripping scripts and styles.', false, undefined, {
+      data: { rule: 'blocked_markers', reason: 'spa_soft_block' },
+    });
+  }
+  if (stripped.length <= SPA_SOFT_BLOCK_MAX_VISIBLE_CHARS && BUILTIN_SPA_SOFT_BLOCK_MARKERS.some((marker) => lower.includes(marker))) {
+    throw new NbSearchError('QUALITY_GATE_FAILED', 'Fetched HTML appears to be an anti-bot soft-block page.', false, undefined, {
+      data: { rule: 'blocked_markers', reason: 'spa_soft_block' },
+    });
+  }
+}
+
+export async function extractHtml(
+  value: string,
+  finalUrl: string | undefined,
+  representation: FetchRepresentation,
+  blockedMarkers?: readonly string[],
+): Promise<{ content: string; title?: string }> {
+  assertNoSpaSoftBlock(value, blockedMarkers);
   const { document } = parseHTML(/<html\b/i.test(value) ? value : `<html><head></head><body>${value}</body></html>`);
   if (document.querySelector('form input[type="password"], form#challenge-form, #cf-challenge-running, iframe[src*="challenges.cloudflare.com"]') !== null) throw new NbSearchError('FETCH_BLOCKED', 'The response requires authentication or a browser challenge.', false, undefined, { data: { reason: 'authentication_or_challenge' } });
   document.querySelectorAll('script,iframe,object,embed').forEach((node) => node.remove());
@@ -46,6 +90,10 @@ export function projectJson(value: string, url: URL, truncated: boolean, maximum
       }
     }
   }
-  return { content: JSON.stringify(json, null, 2), warnings };
+  const formatted = JSON.stringify(json, null, 2);
+  if (representation === 'markdown' && url.origin !== 'https://api.github.com') {
+    const fence = '`'.repeat(Math.max(3, ...[...formatted.matchAll(/`+/g)].map((match) => match[0].length + 1)));
+    return { content: `${fence}json\n${formatted}\n${fence}`, warnings };
+  }
+  return { content: formatted, warnings };
 }
-function isRecord(value: unknown): value is Record<string, unknown> { return value !== null && typeof value === 'object' && !Array.isArray(value); }

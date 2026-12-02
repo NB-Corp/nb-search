@@ -1,6 +1,6 @@
 {
   "name": "@nb-corp/nb-search",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org" },
   "description": "Unified web search, URL-to-Markdown extraction, RRF multi-source fusion, and async deep research — TypeScript SDK, CLI, MCP server, and Agent Skill.",
   "keywords": [
@@ -27,6 +27,14 @@
     "searxng",
     "zhipu",
     "zhihu",
+    "perplexity",
+    "serper",
+    "kagi",
+    "bocha",
+    "deepseek",
+    "linkup",
+    "valyu",
+    "custom-http",
     "wayback-machine",
     "playwright",
     "claude-code",
@@ -109,7 +117,7 @@
     }
   },
   "devDependencies": {
-    "@types/node": "22.15.3",
+    "@types/node": "^24.0.0",
     "guarded-fetch": "0.1.5",
     "tsdown": "0.22.0",
     "typescript": "6.0.2",

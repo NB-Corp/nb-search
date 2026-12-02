@@ -1,14 +1,23 @@
 import { NbSearchError } from './errors.ts';
 
+export type AuthInjection =
+  | { kind: 'header'; name: string; prefix?: string }
+  | { kind: 'query'; param: string }
+  | { kind: 'body'; field: string };
+
 export interface HttpRequest {
   url: string;
-  method: 'GET' | 'POST';
+  method: 'GET' | 'POST' | 'PUT';
   headers?: Readonly<Record<string, string>>;
   body?: unknown;
   response_type?: 'json' | 'text';
   max_response_bytes?: number;
   /** Manual requests must never follow redirects, including custom credential headers and POST bodies. */
   redirect?: 'manual' | 'follow';
+  /** Optional upper bound on redirect hops when redirect === 'follow'. */
+  max_redirects?: number;
+  /** Internal credential injection descriptor consumed by KeyScheduler for key rotation and redaction. */
+  auth_injection?: AuthInjection;
   signal: AbortSignal;
 }
 export interface HttpResponse<T = unknown> { status: number; body: T; headers?: Readonly<Record<string, string>> }
@@ -29,18 +38,23 @@ export class ResponseLimitError extends Error {
 export class FetchJsonTransport implements HttpTransport {
   async send<T>(request: HttpRequest): Promise<HttpResponse<T>> {
     let response: Response;
+    const boundedFollow = request.redirect === 'follow' && request.max_redirects !== undefined;
     try {
-      response = await fetch(request.url, {
-        method: request.method,
-        headers: request.headers,
-        ...(request.method === 'GET' || request.body === undefined ? {} : {
-          body: typeof request.body === 'string' ? request.body : JSON.stringify(request.body),
-        }),
-        signal: request.signal,
-        ...(request.redirect === undefined ? {} : { redirect: request.redirect }),
-      });
+      if (boundedFollow) {
+        response = await sendWithBoundedRedirects(request);
+      } else {
+        response = await fetch(request.url, {
+          method: request.method,
+          headers: request.headers,
+          ...(request.method === 'GET' || request.body === undefined ? {} : {
+            body: typeof request.body === 'string' ? request.body : JSON.stringify(request.body),
+          }),
+          signal: request.signal,
+          ...(request.redirect === undefined ? {} : { redirect: request.redirect }),
+        });
+      }
     } catch (error) {
-      if (request.signal.aborted) throw error;
+      if (request.signal.aborted || error instanceof NbSearchError) throw error;
       throw new NbSearchError('PROVIDER_UNAVAILABLE', 'Provider connection failed.', true, undefined, { cause: error });
     }
     if (request.redirect === 'manual' && response.status >= 300 && response.status < 400) {
@@ -93,4 +107,48 @@ async function readBoundedText(response: Response, maximum: number): Promise<str
   let offset = 0;
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
   return new TextDecoder().decode(bytes);
+}
+
+const CROSS_ORIGIN_SAFE_HEADERS = new Set(['accept', 'accept-language', 'cache-control', 'content-type', 'pragma', 'user-agent']);
+
+async function sendWithBoundedRedirects(request: HttpRequest): Promise<Response> {
+  const maxRedirects = Math.max(0, request.max_redirects ?? 0);
+  let currentUrl = request.url;
+  let method = request.method;
+  let headers: Readonly<Record<string, string>> | undefined = request.headers;
+  let body = request.method === 'GET' || request.body === undefined
+    ? undefined
+    : typeof request.body === 'string' ? request.body : JSON.stringify(request.body);
+
+  for (let hops = 0; ; hops += 1) {
+    const response = await fetch(currentUrl, {
+      method,
+      headers,
+      ...(method === 'GET' || body === undefined ? {} : { body }),
+      signal: request.signal,
+      redirect: 'manual',
+    });
+    if (response.status < 300 || response.status >= 400) return response;
+    const location = response.headers.get('location');
+    if (location === null) return response;
+    await response.body?.cancel().catch(() => undefined);
+    if (hops >= maxRedirects) {
+      throw new NbSearchError('FETCH_HTTP_ERROR', 'The redirect limit was reached.', false, undefined, {
+        data: { status: response.status, max_redirects: maxRedirects },
+      });
+    }
+    const previous = new URL(currentUrl);
+    const next = new URL(location, previous);
+    if (next.protocol !== 'http:' && next.protocol !== 'https:') {
+      throw new NbSearchError('PROVIDER_UNAVAILABLE', 'Provider redirect target protocol is not supported.', false);
+    }
+    if (next.origin !== previous.origin && headers !== undefined) {
+      headers = Object.fromEntries(Object.entries(headers).filter(([name]) => CROSS_ORIGIN_SAFE_HEADERS.has(name.toLowerCase())));
+    }
+    if (response.status === 303 || ((response.status === 301 || response.status === 302) && method === 'POST')) {
+      method = 'GET';
+      body = undefined;
+    }
+    currentUrl = next.toString();
+  }
 }

@@ -2,10 +2,10 @@ import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { z } from 'zod';
 import { createCapturedRuntimeComposition } from './app.ts';
-import { validateConfigurationSemantics } from './config.ts';
+import { configurationFromResolved, validateConfigurationSemantics } from './config.ts';
 import { describeConfiguredLaneGuidance } from './lane-guidance.ts';
-import { parseConfigPatch, stableFingerprint } from './config-schema.ts';
-import { resolveCapturedConfiguration } from './config-sources.ts';
+import { parseConfigPatch, stableFingerprint, type ConfigurationWarning } from './config-schema.ts';
+import { resolveCapturedConfiguration, resolveCompatMode } from './config-sources.ts';
 import { createNbSearchRemoteClient, normalizeRemoteBase } from './remote-client.ts';
 import { captureConfigPair, ensureHome, publishRecord, readJson, samePath, storageError, writeTarget } from './cli-storage.ts';
 import type { NbSearchRuntime } from './runtime.ts';
@@ -22,10 +22,14 @@ export function privateEnvironment(env: NodeJS.ProcessEnv, secrets: SecretFile, 
 export function resolveCliSnapshot(env: NodeJS.ProcessEnv) {
   env = { ...env }; const paths = cliPaths(env); const pair = captureConfigPair(paths.home, paths.config);
   const parsed = secretSchema.safeParse(pair.secrets === undefined ? { schema_version: '1', values: {} } : pair.secrets); if (!parsed.success) throw storageError(`Invalid secret-file format: ${paths.secrets}.`);
-  const captured = { home: paths.home, canonicalPath: paths.config, canonical: pair.config === undefined ? undefined : parseConfigPatch(pair.config, 'canonical configuration') };
-  const original = resolveCapturedConfiguration(captured, { env });
+  const compat = resolveCompatMode(undefined, env);
+  const patchWarnings: ConfigurationWarning[] = [];
+  const captured = { home: paths.home, canonicalPath: paths.config, canonical: pair.config === undefined ? undefined : parseConfigPatch(pair.config, 'canonical configuration', { compat, warnings: patchWarnings }) };
+  const original = resolveCapturedConfiguration(captured, { env, compat });
   const allowed = new Set(Object.values(original.config.credential_slots).map((slot) => slot.env));
-  const copy = privateEnvironment(env, parsed.data, allowed); const effective = resolveCapturedConfiguration(captured, { env: copy });
+  const copy = privateEnvironment(env, parsed.data, allowed);
+  const resolvedEffective = resolveCapturedConfiguration(captured, { env: copy, compat });
+  const effective = patchWarnings.length === 0 ? resolvedEffective : { ...resolvedEffective, warnings: [...patchWarnings, ...resolvedEffective.warnings] };
   if (effective.config_fingerprint !== original.config_fingerprint || !samePath(cliPaths(copy).home, paths.home) || !samePath(cliPaths(copy).config, paths.config)) throw storageError('Credential-file values must not override canonical configuration.');
   return { paths, effective, env: copy, config_present: pair.config !== undefined };
 }
@@ -45,9 +49,24 @@ export function loadCliConnection(profile = 'local', env: NodeJS.ProcessEnv = pr
 export function cliDoctor(profile = 'local', env: NodeJS.ProcessEnv = process.env): unknown {
   const paths = cliPaths(env);
   if (profile !== 'local') { const parsed = profilesSchema.safeParse(readJson(resolve(paths.home, 'profiles.json'))); if (!parsed.success || !Object.hasOwn(parsed.data.profiles, profile)) throw storageError('The selected profile is not configured.'); const selected = parsed.data.profiles[profile]!; normalizeRemoteBase(selected.base_url, selected.allow_loopback_http); const secrets = Object.hasOwn(env, selected.token_env) ? undefined : loadSecrets(resolve(paths.home, 'remote-secrets.json')); return { status: (env[selected.token_env] ?? secrets?.values[selected.token_env]) ? 'succeeded' : 'failed', profile, kind: 'remote', network_probed: false }; }
-  const { effective, config_present } = resolveCliSnapshot(env);
-  validateConfigurationSemantics(effective.config);
-  return { status: 'succeeded', profile: 'local', kind: 'local', config_present, configured_providers: [...new Set([...effective.secret_bindings.values()].map((binding) => binding.provider_id))], guide: describeConfiguredLaneGuidance(effective.config), network_probed: false };
+  const snapshot = resolveCliSnapshot(env);
+  const { effective, config_present } = snapshot;
+  let doctorConfig = effective.config;
+  let warnings: readonly ConfigurationWarning[] = effective.warnings;
+  if (effective.compat === 'tolerant') {
+    const appConfig = configurationFromResolved(effective, undefined, { compat: 'tolerant' }, snapshot.env);
+    doctorConfig = appConfig.resolved.config;
+    warnings = appConfig.warnings;
+  } else {
+    validateConfigurationSemantics(effective.config, { compat: effective.compat });
+  }
+  return {
+    status: 'succeeded', profile: 'local', kind: 'local', config_present,
+    configured_providers: [...new Set([...effective.secret_bindings.values()].map((binding) => binding.provider_id))],
+    guide: describeConfiguredLaneGuidance(doctorConfig),
+    ...(warnings.length > 0 ? { warnings } : {}),
+    network_probed: false,
+  };
 }
 const connectionSchema = z.object({ kind: z.enum(['search', 'fetch']), identity: z.string() }).strict();
 const connectionsSchema = z.record(z.string().uuid(), connectionSchema);

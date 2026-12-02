@@ -1,7 +1,18 @@
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import type { ProviderAuthMode } from './config-schema.ts';
 import { NbSearchError } from './errors.ts';
+import {
+  assertSearchStatus,
+  buildAuthHeaders,
+  isRecord,
+  normalizedText,
+  resolveEndpointPath,
+  validateEndpointBaseUrl,
+  validateEndpointPath,
+  wrapProviderError,
+} from './providers/http-adapter.ts';
 import { redactText } from './redaction.ts';
 import { parseRelayAssistantObject, parseRelayChatContent, parseRelayMessagesContent, RELAY_RESPONSE_MAX_BYTES } from './relay-parser.ts';
 import { ResponseLimitError, type JsonTransport } from './transport.ts';
@@ -23,6 +34,7 @@ const GROK_MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
 export interface ProviderOptions {
   apiKey: string; transport: JsonTransport; baseUrl?: string;
   searchPath?: string;
+  authMode?: ProviderAuthMode;
   providerInstanceId?: ProviderInstanceId; credentialSlotId?: CredentialSlotId;
   clock?: () => Date;
 }
@@ -102,11 +114,13 @@ export class ExaProvider implements SearchProvider {
   readonly credential_slot_id?: string;
   readonly redactions: readonly string[];
   private readonly endpoint: string;
+  private readonly auth: ReturnType<typeof buildAuthHeaders>;
   constructor(private readonly options: ProviderOptions) {
     this.provider_instance_id = options.providerInstanceId ?? 'exa.default';
     this.credential_slot_id = options.credentialSlotId;
     this.endpoint = resolveSearchUrl(options.baseUrl ?? EXA_SEARCH_URL, options.searchPath);
-    this.redactions = [options.apiKey, this.endpoint];
+    this.auth = buildAuthHeaders(options.apiKey, { kind: 'header', name: 'x-api-key' }, options.authMode);
+    this.redactions = [...new Set([...this.auth.redactions, this.endpoint])];
   }
   async search(request: ProviderSearchRequest): Promise<readonly ProviderResult[]> {
     try {
@@ -120,8 +134,10 @@ export class ExaProvider implements SearchProvider {
       if (publishedAfter !== undefined) body['startPublishedDate'] = publishedAfter;
       const response = await this.options.transport.send<{ results?: unknown; resolvedSearchType?: unknown }>({
         url: this.endpoint, method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-api-key': this.options.apiKey },
+        headers: { 'Content-Type': 'application/json', ...this.auth.headers },
         body,
+        redirect: 'manual',
+        auth_injection: this.auth.auth_injection,
         signal: request.signal,
       });
       assertProviderStatus(response.status, this.name, response.headers, this.options.clock);
@@ -151,20 +167,20 @@ export class TavilyProvider implements SearchProvider {
   readonly credential_slot_id?: string;
   readonly redactions: readonly string[];
   private readonly endpoint: string;
-  private readonly authorization: string;
+  private readonly auth: ReturnType<typeof buildAuthHeaders>;
   constructor(private readonly options: ProviderOptions) {
     this.provider_instance_id = options.providerInstanceId ?? 'tavily.default';
     this.credential_slot_id = options.credentialSlotId;
     this.endpoint = resolveSearchUrl(options.baseUrl ?? TAVILY_SEARCH_URL, options.searchPath);
-    this.authorization = `Bearer ${options.apiKey}`;
-    this.redactions = [options.apiKey, this.authorization, this.endpoint];
+    this.auth = buildAuthHeaders(options.apiKey, { kind: 'header', name: 'Authorization', prefix: 'Bearer ' }, options.authMode);
+    this.redactions = [...new Set([...this.auth.redactions, this.endpoint])];
   }
   async search(request: ProviderSearchRequest): Promise<readonly ProviderResult[]> {
     try {
       const response = await this.options.transport.send<unknown>({
-        url: this.endpoint, method: 'POST', headers: tavilyHeaders(this.authorization),
+        url: this.endpoint, method: 'POST', headers: tavilyHeaders(this.auth.headers),
         body: tavilySearchBody(request.query, request.limit, false, request.freshness),
-        response_type: 'json', max_response_bytes: 1_048_576, signal: request.signal,
+        response_type: 'json', max_response_bytes: 1_048_576, redirect: 'manual', auth_injection: this.auth.auth_injection, signal: request.signal,
       });
       assertProviderStatus(response.status, this.name, response.headers, this.options.clock);
       if (!isRecord(response.body)) throw malformedCapabilityError('tavily');
@@ -184,20 +200,20 @@ export class TavilyAnswerProvider implements AnswerProvider {
   readonly credential_slot_id?: string;
   readonly redactions: readonly string[];
   private readonly endpoint: string;
-  private readonly authorization: string;
+  private readonly auth: ReturnType<typeof buildAuthHeaders>;
   constructor(private readonly options: CapabilityProviderOptions) {
     this.provider_instance_id = options.providerInstanceId ?? 'tavily.default';
     this.credential_slot_id = options.credentialSlotId;
     this.endpoint = resolveSearchUrl(options.baseUrl ?? TAVILY_SEARCH_URL, options.operationPath);
-    this.authorization = `Bearer ${options.apiKey}`;
-    this.redactions = [options.apiKey, this.authorization, this.endpoint];
+    this.auth = buildAuthHeaders(options.apiKey, { kind: 'header', name: 'Authorization', prefix: 'Bearer ' }, options.authMode);
+    this.redactions = [...new Set([...this.auth.redactions, this.endpoint])];
   }
   async answer(request: ProviderAnswerCapabilityRequest): Promise<ProviderAnswerCapabilityResult> {
     try {
       const response = await this.options.transport.send<unknown>({
-        url: this.endpoint, method: 'POST', headers: tavilyHeaders(this.authorization),
+        url: this.endpoint, method: 'POST', headers: tavilyHeaders(this.auth.headers),
         body: tavilySearchBody(request.query, request.limit, 'advanced', request.freshness),
-        response_type: 'json', max_response_bytes: 1_048_576, signal: request.signal,
+        response_type: 'json', max_response_bytes: 1_048_576, redirect: 'manual', auth_injection: this.auth.auth_injection, signal: request.signal,
       });
       assertProviderStatus(response.status, this.name, response.headers, this.options.clock);
       if (!isRecord(response.body)) throw malformedCapabilityError('tavily');
@@ -216,19 +232,19 @@ export class TavilyCrawlProvider {
   readonly name = 'tavily' as const;
   readonly redactions: readonly string[];
   private readonly endpoint: string;
-  private readonly authorization: string;
+  private readonly auth: ReturnType<typeof buildAuthHeaders>;
   constructor(private readonly options: CapabilityProviderOptions) {
     this.endpoint = resolveOperationUrl(options.baseUrl ?? 'https://api.tavily.com/crawl', '/crawl');
-    this.authorization = `Bearer ${options.apiKey}`;
-    this.redactions = [options.apiKey, this.authorization, this.endpoint];
+    this.auth = buildAuthHeaders(options.apiKey, { kind: 'header', name: 'Authorization', prefix: 'Bearer ' }, options.authMode);
+    this.redactions = [...new Set([...this.auth.redactions, this.endpoint])];
   }
   async crawl(request: { root_url: string; max_pages: number; signal: AbortSignal }): Promise<import('./types.ts').JsonValue> {
     try {
       const rootUrl = tavilyRootUrl(request.root_url);
       const response = await this.options.transport.send<unknown>({
-        url: this.endpoint, method: 'POST', headers: tavilyHeaders(this.authorization),
+        url: this.endpoint, method: 'POST', headers: tavilyHeaders(this.auth.headers),
         body: { url: rootUrl, limit: Math.max(1, request.max_pages), format: 'markdown', extract_depth: 'basic', timeout: 150, include_usage: true },
-        response_type: 'json', max_response_bytes: 8 * 1024 * 1024, signal: request.signal,
+        response_type: 'json', max_response_bytes: 8 * 1024 * 1024, redirect: 'manual', auth_injection: this.auth.auth_injection, signal: request.signal,
       });
       assertProviderStatus(response.status, this.name, response.headers, this.options.clock);
       if (!isRecord(response.body) || !Array.isArray(response.body['results'])) throw malformedCapabilityError('tavily');
@@ -242,15 +258,15 @@ export class TavilyResearchProvider {
   readonly name = 'tavily' as const;
   readonly redactions: readonly string[];
   private readonly endpoint: string;
-  private readonly authorization: string;
+  private readonly auth: ReturnType<typeof buildAuthHeaders>;
   constructor(private readonly options: CapabilityProviderOptions) {
     this.endpoint = resolveOperationUrl(options.baseUrl ?? 'https://api.tavily.com/research', '/research');
-    this.authorization = `Bearer ${options.apiKey}`;
-    this.redactions = [options.apiKey, this.authorization, this.endpoint];
+    this.auth = buildAuthHeaders(options.apiKey, { kind: 'header', name: 'Authorization', prefix: 'Bearer ' }, options.authMode);
+    this.redactions = [...new Set([...this.auth.redactions, this.endpoint])];
   }
   async researchTask(request: { query: string; signal: AbortSignal }): Promise<Record<string, import('./types.ts').JsonValue>> {
     try {
-      const created = await this.options.transport.send<unknown>({ url: this.endpoint, method: 'POST', headers: tavilyHeaders(this.authorization), body: { input: request.query, model: 'auto', stream: false, output_length: 'standard' }, response_type: 'json', max_response_bytes: 1_048_576, signal: request.signal });
+      const created = await this.options.transport.send<unknown>({ url: this.endpoint, method: 'POST', headers: tavilyHeaders(this.auth.headers), body: { input: request.query, model: 'auto', stream: false, output_length: 'standard' }, response_type: 'json', max_response_bytes: 1_048_576, redirect: 'manual', auth_injection: this.auth.auth_injection, signal: request.signal });
       assertProviderStatus(created.status, this.name, created.headers, this.options.clock);
       if (!isRecord(created.body) || stringValue(created.body['request_id']) === '') throw malformedCapabilityError('tavily');
       const taskId = stringValue(created.body['request_id']);
@@ -263,7 +279,7 @@ export class TavilyResearchProvider {
   private async awaitTask(taskId: string, signal: AbortSignal): Promise<Record<string, unknown>> {
     const clock = this.options.clock ?? (() => new Date()); const deadlineAt = clock().getTime() + 900_000;
     for (;;) {
-      const polled = await this.options.transport.send<unknown>({ url: `${this.endpoint}/${encodeURIComponent(taskId)}`, method: 'GET', headers: { Authorization: this.authorization }, response_type: 'json', max_response_bytes: 1_048_576, signal });
+      const polled = await this.options.transport.send<unknown>({ url: `${this.endpoint}/${encodeURIComponent(taskId)}`, method: 'GET', headers: { ...this.auth.headers }, response_type: 'json', max_response_bytes: 1_048_576, redirect: 'manual', auth_injection: this.auth.auth_injection, signal });
       assertProviderStatus(polled.status, this.name, polled.headers, this.options.clock);
       if (!isRecord(polled.body)) throw malformedCapabilityError('tavily');
       const status = polled.body['status'];
@@ -274,7 +290,7 @@ export class TavilyResearchProvider {
     }
   }
 }
-function tavilyHeaders(authorization: string): Record<string, string> { return { Authorization: authorization, 'Content-Type': 'application/json' }; }
+function tavilyHeaders(authHeaders: Readonly<Record<string, string>>): Record<string, string> { return { ...authHeaders, 'Content-Type': 'application/json' }; }
 function tavilySearchBody(query: string, limit: number, includeAnswer: boolean | 'advanced', freshness: ProviderSearchRequest['freshness']): Record<string, unknown> { const time_range = freshness === 'pd' ? 'day' : freshness === 'pw' ? 'week' : freshness === 'pm' ? 'month' : freshness === 'py' ? 'year' : undefined; return { query, max_results: Math.max(0, Math.min(20, limit)), include_answer: includeAnswer, include_published_date: true, ...(time_range === undefined ? {} : { time_range }) }; }
 function tavilyRootUrl(value: string): string { const candidate = /^[A-Za-z][A-Za-z0-9+.-]*:/.test(value) ? value : `https://${value}`; let url: URL; try { url = new URL(candidate); } catch { throw new NbSearchError('INVALID_INPUT', 'Tavily crawl requires an HTTP(S) root URL.'); } if (!['https:', 'http:'].includes(url.protocol) || url.hostname === '' || url.username !== '' || url.password !== '') throw new NbSearchError('INVALID_INPUT', 'Tavily crawl requires an HTTP(S) root URL.'); return url.toString(); }
 function tavilyCrawlDocument(item: Record<string, unknown>, rawContent: string): import('./types.ts').FetchProviderResult { const truncated = rawContent.length > 200_000; const url = stringValue(item['url']); return { ...(url === '' ? {} : { url, final_url: url }), content: truncated ? rawContent.slice(0, 200_000) : rawContent, content_type: 'text/markdown', media_type: 'text/markdown', representation: 'markdown', format: 'text', byte_length: Buffer.byteLength(rawContent, 'utf8'), truncated, warnings: truncated ? [{ code: 'CRAWL_CONTENT_CHARS_LIMIT', message: 'The crawl document character limit was reached.', data: { max_content_chars: 200_000 } }] : [] }; }
@@ -288,11 +304,13 @@ export class ExaResearchLightProvider implements ResearchLightProvider {
   readonly credential_slot_id?: string;
   readonly redactions: readonly string[];
   private readonly endpoint: string;
+  private readonly auth: ReturnType<typeof buildAuthHeaders>;
   constructor(private readonly options: CapabilityProviderOptions) {
     this.provider_instance_id = options.providerInstanceId ?? 'exa.default';
     this.credential_slot_id = options.credentialSlotId;
     this.endpoint = resolveSearchUrl(options.baseUrl ?? EXA_SEARCH_URL, options.operationPath);
-    this.redactions = [options.apiKey, this.endpoint];
+    this.auth = buildAuthHeaders(options.apiKey, { kind: 'header', name: 'x-api-key' }, options.authMode);
+    this.redactions = [...new Set([...this.auth.redactions, this.endpoint])];
   }
   async researchLight(request: ProviderResearchLightCapabilityRequest): Promise<ProviderResearchLightCapabilityResult> {
     try {
@@ -305,8 +323,8 @@ export class ExaResearchLightProvider implements ResearchLightProvider {
       const publishedAfter = freshnessStart(request.freshness, () => anchor);
       if (publishedAfter !== undefined) body['startPublishedDate'] = publishedAfter;
       const response = await this.options.transport.send<unknown>({
-        url: this.endpoint, method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': this.options.apiKey },
-        body, response_type: 'json', max_response_bytes: 1_048_576, signal: request.signal,
+        url: this.endpoint, method: 'POST', headers: { 'Content-Type': 'application/json', ...this.auth.headers },
+        body, response_type: 'json', max_response_bytes: 1_048_576, redirect: 'manual', auth_injection: this.auth.auth_injection, signal: request.signal,
       });
       assertProviderStatus(response.status, this.name, response.headers, this.options.clock);
       if (!isRecord(response.body)) throw malformedCapabilityError('exa');
@@ -558,16 +576,7 @@ function isFetchTransportConnectionError(error: unknown): error is NbSearchError
 }
 
 function validatedGrokBaseUrl(value: string): URL {
-  if (value.length < 1 || value.length > 2048 || value !== value.trim()) {
-    throw new NbSearchError('CONFIGURATION_ERROR', 'Grok base URL is invalid.');
-  }
-  let url: URL;
-  try { url = new URL(value); } catch { throw new NbSearchError('CONFIGURATION_ERROR', 'Grok base URL is invalid.'); }
-  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.hostname === '' || url.username !== ''
-    || url.password !== '' || url.search !== '' || url.hash !== '') {
-    throw new NbSearchError('CONFIGURATION_ERROR', 'Grok base URL is invalid.');
-  }
-  return url;
+  return validateEndpointBaseUrl(value, 'Grok base URL');
 }
 
 function exaSearchType(_request: ProviderSearchRequest): 'auto' { return 'auto'; }
@@ -586,72 +595,29 @@ function freshnessStart(value: ProviderSearchRequest['freshness'], clock: () => 
 }
 
 export function resolveSearchUrl(value: string, explicitPath?: string): string {
-  if (explicitPath !== undefined) return resolveOperationUrl(value, explicitPath);
-  const url = validatedBaseUrl(value);
-  const path = url.pathname.replace(/\/+$/, '');
-  url.pathname = path.endsWith('/search') ? path : `${path}/search`;
-  return url.toString();
+  return resolveEndpointPath(value, explicitPath ?? '/search');
 }
 
 export function resolveOperationUrl(value: string, operationPath: string): string {
-  validateSearchPath(operationPath);
-  const url = validatedBaseUrl(value);
-  const basePath = url.pathname.replace(/\/+$/, '');
-  url.pathname = basePath.endsWith(operationPath) ? basePath : `${basePath}${operationPath}`;
-  return url.toString();
+  return resolveEndpointPath(value, operationPath);
 }
 
-export function validateProviderBaseUrl(value: string): void { validatedBaseUrl(value); }
+export function validateProviderBaseUrl(value: string): void { validateEndpointBaseUrl(value); }
 
-export function validateSearchPath(value: string): void {
-  if (value.length < 2 || value.length > 512 || !value.startsWith('/') || value.startsWith('//')
-    || value.endsWith('/') || value.includes('?') || value.includes('#') || value.includes('\\')) {
-    throw new NbSearchError('CONFIGURATION_ERROR', 'Provider search_path is invalid.');
-  }
-  const segments = value.slice(1).split('/');
-  if (segments.some((segment) => {
-    let decoded = segment;
-    try { decoded = decodeURIComponent(segment); } catch { return true; }
-    return decoded === '' || decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\');
-  })) {
-    throw new NbSearchError('CONFIGURATION_ERROR', 'Provider search_path is invalid.');
-  }
-}
-
-function validatedBaseUrl(value: string): URL {
-  let url: URL;
-  try { url = new URL(value); } catch { throw new NbSearchError('CONFIGURATION_ERROR', 'Provider base URL must be an HTTP(S) URL.'); }
-  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username !== '' || url.password !== ''
-    || url.search !== '' || url.hash !== '') {
-    throw new NbSearchError('CONFIGURATION_ERROR', 'Provider base URL must be an HTTP(S) URL without user info, query, or fragment.');
-  }
-  return url;
-}
+export function validateSearchPath(value: string): void { validateEndpointPath(value); }
 
 function assertProviderStatus(
   status: number,
   provider: ProviderName,
   headers?: Readonly<Record<string, string>>,
   clock: () => Date = () => new Date(),
+  body?: unknown,
 ): void {
-  if (status >= 200 && status < 300) return;
-  if (status === 401 || status === 403) throw new NbSearchError('PROVIDER_AUTH', `${provider} authentication failed.`, false, provider);
-  if (status === 429) {
-    throw new NbSearchError('PROVIDER_RATE_LIMIT', `${provider} rate limit was reached.`, true, provider, {
-      retryAfterMs: parseRetryAfter(headerValue(headers, 'retry-after'), clock),
-    });
-  }
-  const retryable = status === 408 || status === 425 || status === 500 || status === 502 || status === 503 || status === 504 || status === 524;
-  throw new NbSearchError('PROVIDER_UNAVAILABLE', `${provider} request failed (HTTP ${String(status)}).`, retryable, provider);
+  assertSearchStatus(status, provider, headers, clock, body);
 }
 
 function safeProviderError(error: unknown, provider: ProviderName, redactions: readonly string[]): NbSearchError {
-  if (error instanceof NbSearchError) {
-    return new NbSearchError(error.code, redactText(error.message, redactions), error.retryable, provider, {
-      cause: error, retryAfterMs: error.retryAfterMs, data: error.data,
-    });
-  }
-  return new NbSearchError('PROVIDER_UNAVAILABLE', redactText(`${provider} provider failed.`, redactions), true, provider, { cause: error });
+  return wrapProviderError(error, provider, redactions);
 }
 
 function semanticText(value: unknown, label: string): string | undefined {
@@ -730,22 +696,6 @@ function truncateBytes(value: string, maximum: number): string {
   return value.slice(0, end);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
-function stringValue(value: unknown): string { return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '' }
+function stringValue(value: unknown): string { return normalizedText(value); }
 function numberValue(value: unknown): number | undefined { return typeof value === 'number' && Number.isFinite(value) ? value : undefined }
 function joinedText(value: unknown): string { return Array.isArray(value) ? value.map(stringValue).filter(Boolean).join(' … ') : stringValue(value) }
-function parseRetryAfter(value: string | undefined, clock: () => Date): number | undefined {
-  if (value === undefined) return undefined;
-  const seconds = Number(value);
-  if (Number.isFinite(seconds) && seconds >= 0) return Math.round(seconds * 1000);
-  const at = Date.parse(value);
-  if (!Number.isFinite(at)) return undefined;
-  return Math.max(0, at - clock().getTime());
-}
-function headerValue(headers: Readonly<Record<string, string>> | undefined, name: string): string | undefined {
-  if (headers === undefined) return undefined;
-  const direct = headers[name];
-  if (direct !== undefined) return direct;
-  const found = Object.entries(headers).find(([key]) => key.toLowerCase() === name);
-  return found?.[1];
-}
