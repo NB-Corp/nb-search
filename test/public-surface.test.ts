@@ -60,4 +60,30 @@ describe('public surface', () => {
     }
     expect([...packed].some((path) => /(?:secrets\.json|profiles\.json|migration-|\.test-|^tasks\/|cli-runtime-design)/.test(path))).toBe(false);
   });
+
+  it('keeps the built ./contracts entrypoint browser-safe with zero Node-only imports', async () => {
+    const { dirname, resolve } = await import('node:path');
+    const entryPath = fileURLToPath(new URL('../dist/contracts.mjs', import.meta.url));
+    const visited = new Set<string>();
+    const externalSpecifiers = new Set<string>();
+    const importRe = /(?:^|\n)\s*(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/g;
+    const queue = [entryPath];
+    while (queue.length > 0) {
+      const current = queue.pop()!;
+      if (visited.has(current)) continue;
+      visited.add(current);
+      const source = await readFile(current, 'utf8');
+      for (const match of source.matchAll(importRe)) {
+        const spec = match[1]!;
+        if (spec.startsWith('./') || spec.startsWith('../')) {
+          queue.push(resolve(dirname(current), spec));
+        } else {
+          externalSpecifiers.add(spec);
+        }
+      }
+    }
+    expect(visited.size).toBeGreaterThanOrEqual(1);
+    const disallowed = [...externalSpecifiers].filter((spec) => spec !== 'zod' && !spec.startsWith('zod/'));
+    expect(disallowed).toEqual([]);
+  });
 });

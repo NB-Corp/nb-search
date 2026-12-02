@@ -8,8 +8,15 @@ import {
   TINYFISH_FETCH_ORIGIN,
   TINYFISH_SEARCH_ORIGIN,
 } from './provider-origins.ts';
-import { getCustomHttpOptionsJsonSchema } from './providers/custom-http.ts';
-import { deepFreeze } from './providers/http-adapter.ts';
+import { getCustomHttpOptionsJsonSchema } from './custom-http-schema.ts';
+
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const item of Object.values(value as Record<string, unknown>)) deepFreeze(item);
+  }
+  return value;
+}
 
 export type ProviderMetadataCategory =
   | 'search'

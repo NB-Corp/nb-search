@@ -225,6 +225,34 @@ async function sha256(path) {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
+/**
+ * Verify the ./contracts entrypoint and its static import closure remain
+ * 100% browser-safe (only relative chunks and zod are permitted).
+ * @param {string} entryPath
+ */
+async function assertContractsBrowserSafe(entryPath) {
+  const visited = new Set();
+  const external = new Set();
+  const importRe = /(?:^|\n)\s*(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/g;
+  const queue = [entryPath];
+  while (queue.length > 0) {
+    const current = queue.pop();
+    if (visited.has(current)) continue;
+    visited.add(current);
+    const source = await readFile(current, 'utf8');
+    for (const match of source.matchAll(importRe)) {
+      const spec = match[1];
+      if (spec.startsWith('./') || spec.startsWith('../')) {
+        queue.push(resolve(dirname(current), spec));
+      } else {
+        external.add(spec);
+      }
+    }
+  }
+  const disallowed = [...external].filter((spec) => spec !== 'zod' && !spec.startsWith('zod/'));
+  assert(disallowed.length === 0, `./contracts static import closure contains Node-only/non-browser modules: ${disallowed.join(', ')}`);
+}
+
 /** @param {string} installedRoot @param {NodeJS.ProcessEnv} env @param {string} expectedVersion */
 async function checkInstalledCandidate(installedRoot, env, expectedVersion) {
   const packageRoot = resolve(installedRoot, 'node_modules', '@nb-corp', 'nb-search');
@@ -239,7 +267,9 @@ async function checkInstalledCandidate(installedRoot, env, expectedVersion) {
   assert(!browserPeerPresent, 'The clean candidate install unexpectedly included optional Playwright.');
   assert(await fileExists(join(packageRoot, 'dist', 'index.mjs')), 'Installed candidate is missing dist/index.mjs.');
   assert(await fileExists(join(packageRoot, 'dist', 'index.d.mts')), 'Installed candidate is missing dist/index.d.mts.');
+  assert(await fileExists(join(packageRoot, 'dist', 'contracts.mjs')), 'Installed candidate is missing dist/contracts.mjs.');
   assert(await fileExists(join(packageRoot, 'dist', 'cli.mjs')), 'Installed candidate is missing dist/cli.mjs.');
+  await assertContractsBrowserSafe(join(packageRoot, 'dist', 'contracts.mjs'));
 
   const packageModule = await import(pathToFileURL(join(packageRoot, 'dist', 'index.mjs')).href);
   assert(typeof packageModule.createNbSearchRuntime === 'function', 'Public SDK runtime export is missing.');

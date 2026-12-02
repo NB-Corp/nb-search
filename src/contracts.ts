@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { FRESHNESS_VALUES } from './types.ts';
 
 export * from './fetch-routing-contracts.ts';
-export { customHttpOptionsSchema, getCustomHttpOptionsJsonSchema } from './providers/custom-http.ts';
-export type { CustomHttpAuthConfig, CustomHttpFetchOperationConfig, CustomHttpOptions, CustomHttpOptionsInput, CustomHttpSearchOperationConfig } from './providers/custom-http.ts';
+export { customHttpOptionsSchema, getCustomHttpOptionsJsonSchema } from './custom-http-schema.ts';
+export type { CustomHttpAuthConfig, CustomHttpFetchOperationConfig, CustomHttpOptions, CustomHttpOptionsInput, CustomHttpSearchOperationConfig } from './custom-http-schema.ts';
 export { getProviderMetadata, listProviderMetadata, PROVIDER_METADATA_CATALOG } from './provider-metadata.ts';
 export type { ProviderMetadataCategory, ProviderMetadataEntry, ProviderNativeAuth } from './provider-metadata.ts';
 export const freshnessSchema = z.enum(FRESHNESS_VALUES);
