@@ -240,6 +240,15 @@ const RAW_PROVIDER_METADATA_CATALOG: ProviderMetadataEntry[] = [
     docs_url: 'https://docs.x.ai/docs/api-reference',
   },
   {
+    provider_id: 'grok-research',
+    display_name: 'Grok Research',
+    category: 'research',
+    supports_split_base_urls: false,
+    native_auth: 'bearer',
+    supported_auth_modes: ['auto', 'bearer'],
+    default_env_key: 'NB_SEARCH_GROK_RESEARCH_API_KEY',
+  },
+  {
     provider_id: 'script',
     display_name: 'Local Script',
     category: 'local',

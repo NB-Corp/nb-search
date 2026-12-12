@@ -15,6 +15,7 @@ import {
 } from './config-schema.ts';
 import { NbSearchError } from './errors.ts';
 import { DEFAULT_GROK_MODEL } from './providers/grok-responses.ts';
+import { GROK_RESEARCH_PROFILES } from './providers/grok-research.ts';
 import { DEFAULT_GMA_EFFORT, DEFAULT_GMA_MODEL } from './providers.ts';
 
 export type WorkerGrant = { kind: 'environment'; name: string } | { kind: 'opaque'; id: string };
@@ -44,7 +45,7 @@ export interface ResolveConfigurationOptions {
   homeDirectory?: string;
   compat?: ConfigCompatMode;
 }
-export interface SearchTimeoutLane { provider_id: string; operation_id: string }
+export interface SearchTimeoutLane { provider_id: string; operation_id: string; instance_options?: Readonly<Record<string, unknown>> }
 export const DEFAULT_SEARCH_TIMEOUT_MS = 30_000;
 export const DEFAULT_GMA_SEARCH_TIMEOUT_MS = 600_000;
 export const DEFAULT_TAVILY_RESEARCH_TIMEOUT_MS = 900_000;
@@ -54,6 +55,13 @@ export function resolveCompatMode(compat: ConfigCompatMode | undefined, env: Nod
   return env['NB_SEARCH_CONFIG_COMPAT']?.trim().toLowerCase() === 'tolerant' ? 'tolerant' : 'strict';
 }
 export function resolveSearchTimeout(inputTimeoutMs: number | undefined, lanes: readonly SearchTimeoutLane[], configuredTimeoutMs: number, configuredExplicit: boolean): number {
+  const grokCaps = lanes.flatMap((lane) => lane.provider_id === 'grok-research' ? [grokResearchTimeoutCapMs(lane)] : []);
+  if (grokCaps.length > 0) {
+    // Profile budgets are remote-enforced deadlines: a longer local budget would outlive the task,
+    // while the implicit 30s default must not truncate a deep research run.
+    const cap = Math.max(...grokCaps);
+    return Math.min(inputTimeoutMs ?? (configuredExplicit ? configuredTimeoutMs : cap), cap);
+  }
   if (inputTimeoutMs !== undefined) return inputTimeoutMs;
   if (configuredExplicit) return configuredTimeoutMs;
   if (lanes.some((lane) => lane.provider_id === 'grok-multi-agent' && lane.operation_id === 'research')) return DEFAULT_GMA_SEARCH_TIMEOUT_MS;
@@ -61,6 +69,7 @@ export function resolveSearchTimeout(inputTimeoutMs: number | undefined, lanes: 
   if (lanes.some((lane) => lane.provider_id === 'tavily' && lane.operation_id === 'crawl')) return DEFAULT_TAVILY_CRAWL_TIMEOUT_MS;
   return configuredTimeoutMs;
 }
+function grokResearchTimeoutCapMs(lane: SearchTimeoutLane): number { return lane.instance_options?.['profile'] === 'quick' ? GROK_RESEARCH_PROFILES.quick.timeout_ms : GROK_RESEARCH_PROFILES.deep.timeout_ms; }
 const instance = (provider_id: string, credential_slot_id: string | undefined, options: Record<string, unknown> = {}, base_url?: string): ProviderInstanceConfig => ({ provider_id, enabled: true, ...(credential_slot_id === undefined ? {} : { credential_slot_id }), ...(base_url === undefined ? {} : { base_url }), options });
 export const DEFAULT_FETCH_BLOCKED_MARKERS = ['cf-challenge', 'cf-mitigated', 'verify you are human', 'just a moment', 'please enable javascript', '__cf_chl'] as const;
 export function defaultConfiguration(home: string): CanonicalConfig {
@@ -83,6 +92,7 @@ export function defaultConfiguration(home: string): CanonicalConfig {
       'openai-compatible.default': instance('openai-compatible', 'openai-compatible.default'),
       'grok.default': instance('grok', 'grok.default', { model: DEFAULT_GROK_MODEL }),
       'grok-multi-agent.default': instance('grok-multi-agent', 'grok-multi-agent.default', { model: DEFAULT_GMA_MODEL, reasoning_effort: DEFAULT_GMA_EFFORT }),
+      'grok-research.default': instance('grok-research', 'grok-research.default'),
       'direct-http.default': instance('direct-http', undefined), 'wayback.default': instance('wayback', undefined),
       'browser-render.default': instance('browser-render', undefined),
     },
@@ -100,6 +110,7 @@ export function defaultConfiguration(home: string): CanonicalConfig {
       'github.default': { provider_id: 'github', env: 'NB_SEARCH_GITHUB_TOKEN' },
       'parallel.default': { provider_id: 'parallel', env: 'NB_SEARCH_PARALLEL_API_KEY' }, 'openai-compatible.default': { provider_id: 'openai-compatible', env: 'NB_SEARCH_OAC_API_KEY' },
       'grok.default': { provider_id: 'grok', env: 'NB_SEARCH_GROK_API_KEY' }, 'grok-multi-agent.default': { provider_id: 'grok-multi-agent', env: 'NB_SEARCH_GROK_API_KEY' },
+      'grok-research.default': { provider_id: 'grok-research', env: 'NB_SEARCH_GROK_RESEARCH_API_KEY' },
     },
     lanes: {
       'exa.search': { provider_instance_id: 'exa.default', operation_id: 'search', latency: 'fast', cost: 'cheap', evidence_groups: ['exa'] },
@@ -153,6 +164,8 @@ export function defaultConfiguration(home: string): CanonicalConfig {
       'brave.search': { provider_instance_id: 'brave.default', operation_id: 'search', latency: 'fast', cost: 'cheap', evidence_groups: ['brave'] },
       'brave.llm-context': { provider_instance_id: 'brave.default', operation_id: 'llm-context', latency: 'fast', cost: 'cheap', evidence_groups: ['brave'] },
       'gma.research': { provider_instance_id: 'grok-multi-agent.default', operation_id: 'research', latency: 'slow', cost: 'expensive' },
+      'grok.research': { provider_instance_id: 'grok-research.default', operation_id: 'research', latency: 'slow', cost: 'expensive' },
+      'grok.x-research': { provider_instance_id: 'grok-research.default', operation_id: 'x-research', latency: 'slow', cost: 'expensive' },
       'direct.fetch': { provider_instance_id: 'direct-http.default', operation_id: 'fetch', latency: 'fast', cost: 'free' },
       'direct.local': { provider_instance_id: 'direct-http.default', operation_id: 'local', latency: 'fast', cost: 'free' },
       'wayback.fetch': { provider_instance_id: 'wayback.default', operation_id: 'fetch', latency: 'medium', cost: 'free' },
@@ -218,7 +231,7 @@ export function environmentPatch(env: NodeJS.ProcessEnv): CanonicalConfigPatch {
   }
   set('hackernews.default', 'base_url', nonempty(env['NB_SEARCH_HACKERNEWS_BASE_URL']));
   set('wikipedia.default', 'base_url', nonempty(env['NB_SEARCH_WIKIPEDIA_BASE_URL']));
-  set('zhipu.default', 'base_url', nonempty(env['NB_SEARCH_ZHIPU_BASE_URL'])); set('searxng.default', 'base_url', nonempty(env['NB_SEARCH_SEARXNG_BASE_URL'])); set('openai-compatible.default', 'base_url', nonempty(env['NB_SEARCH_OAC_BASE_URL'])); set('grok.default', 'base_url', nonempty(env['NB_SEARCH_GROK_BASE_URL'])); set('grok-multi-agent.default', 'base_url', nonempty(env['NB_SEARCH_GROK_MULTI_AGENT_BASE_URL']));
+  set('zhipu.default', 'base_url', nonempty(env['NB_SEARCH_ZHIPU_BASE_URL'])); set('searxng.default', 'base_url', nonempty(env['NB_SEARCH_SEARXNG_BASE_URL'])); set('openai-compatible.default', 'base_url', nonempty(env['NB_SEARCH_OAC_BASE_URL'])); set('grok.default', 'base_url', nonempty(env['NB_SEARCH_GROK_BASE_URL'])); set('grok-multi-agent.default', 'base_url', nonempty(env['NB_SEARCH_GROK_MULTI_AGENT_BASE_URL'])); set('grok-research.default', 'base_url', nonempty(env['NB_SEARCH_GROK_RESEARCH_BASE_URL']));
   const oacModel = nonempty(env['NB_SEARCH_OAC_MODEL']); if (oacModel !== undefined) set('openai-compatible.default', 'options', { model: oacModel });
   const grokModel = nonempty(env['NB_SEARCH_GROK_MODEL']); if (grokModel !== undefined) set('grok.default', 'options', { model: grokModel });
   const gmaModel = nonempty(env['NB_SEARCH_GROK_MULTI_AGENT_MODEL']); if (gmaModel !== undefined) set('grok-multi-agent.default', 'options', { model: gmaModel });

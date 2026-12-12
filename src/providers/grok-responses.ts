@@ -57,6 +57,8 @@ export class GrokResponsesProvider {
           stream: false,
           store: false,
           tools: [{ type: this.options.tool }],
+          // Aligned with the official WebSearchClient grounding parameters; x_search keeps xAI defaults.
+          ...(this.options.tool === 'web_search' ? { temperature: 0.1, top_p: 0.95, max_output_tokens: 8192 } : {}),
         },
         response_type: 'json',
         max_response_bytes: RELAY_RESPONSE_MAX_BYTES,

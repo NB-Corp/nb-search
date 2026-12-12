@@ -83,6 +83,9 @@ NB_SEARCH_GROK_MODEL=""
 # GMA 内置独立实例与槽位 (grok-multi-agent.default)，默认槽位环境变量指向 NB_SEARCH_GROK_API_KEY
 NB_SEARCH_GROK_MULTI_AGENT_BASE_URL=""
 NB_SEARCH_GROK_MULTI_AGENT_MODEL=""
+# Grok Research 侧车服务：grok-research 无官方端点，Base URL 必填；仅异步运行
+NB_SEARCH_GROK_RESEARCH_API_KEY=""
+NB_SEARCH_GROK_RESEARCH_BASE_URL=""
 
 # OpenAI-Compatible (OAC)
 NB_SEARCH_OAC_API_KEY=""

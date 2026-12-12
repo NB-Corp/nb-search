@@ -38,6 +38,7 @@ const guide: Record<string, readonly [GuidanceGroup, string]> = {
   'exa/synthesis': ['research', 'Provider-generated synthesis with supporting evidence'], 'tavily/synthesis': ['research', 'Provider-generated synthesis with supporting evidence'],
   'tavily/crawl': ['research', 'Provider crawl with bounded Markdown documents'], 'tavily/research': ['research', 'Provider research task with supporting evidence'],
   'grok/synthesis': ['research', 'Responses web synthesis'], 'grok-multi-agent/research': ['research', 'One complete multi-agent research brief'],
+  'grok-research/research': ['research', 'Deep multi-source research via the managed Grok research service; async jobs only'], 'grok-research/x-research': ['research', 'X-first deep research via the managed Grok research service; async jobs only'],
   'openai-compatible/synthesis': ['research', 'Explicit compatible-model synthesis'],
   'zhihu/search': ['specialist', 'Zhihu community content and firsthand viewpoints'],
   'zhihu/global': ['specialist', 'Chinese web evidence from realtime and static indexes'],

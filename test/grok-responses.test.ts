@@ -40,7 +40,7 @@ describe('xAI Responses adapter', () => {
       url: DEFAULT_GROK_RESPONSES_URL,
       method: 'POST',
       headers: { Authorization: 'Bearer grok-secret', 'Content-Type': 'application/json' },
-      body: { model: 'grok-4.1-fast', input: 'query', stream: false, store: false, tools: [{ type: 'web_search' }] },
+      body: { model: 'grok-4.1-fast', input: 'query', stream: false, store: false, tools: [{ type: 'web_search' }], temperature: 0.1, top_p: 0.95, max_output_tokens: 8192 },
       response_type: 'json',
       max_response_bytes: expect.any(Number),
       redirect: 'manual',
@@ -55,7 +55,7 @@ describe('xAI Responses adapter', () => {
     await ports.query['synthesis']!.execute(queryRequest());
     await ports.query['x-synthesis']!.execute(queryRequest());
     expect(transport.requests.map((request) => ({ url: request.url, body: request.body }))).toEqual([
-      { url: 'https://proxy.test/xai/v1/responses', body: { model: 'web-model', input: 'query', stream: false, store: false, tools: [{ type: 'web_search' }] } },
+      { url: 'https://proxy.test/xai/v1/responses', body: { model: 'web-model', input: 'query', stream: false, store: false, tools: [{ type: 'web_search' }], temperature: 0.1, top_p: 0.95, max_output_tokens: 8192 } },
       { url: 'https://proxy.test/xai/v1/responses', body: { model: 'x-model', input: 'query', stream: false, store: false, tools: [{ type: 'x_search' }] } },
     ]);
   });

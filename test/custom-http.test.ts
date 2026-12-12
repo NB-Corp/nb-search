@@ -1081,10 +1081,10 @@ describe('PROVIDER_METADATA_CATALOG & listProviderMetadata', () => {
     'custom-http',
   ] as const;
 
-  it('covers all 34 built-in providers with unique IDs and accurate endpoints/auth metadata', () => {
-    expect(PROVIDER_METADATA_CATALOG).toHaveLength(34);
+  it('covers all 35 built-in providers with unique IDs and accurate endpoints/auth metadata', () => {
+    expect(PROVIDER_METADATA_CATALOG).toHaveLength(35);
     const ids = PROVIDER_METADATA_CATALOG.map((entry) => entry.provider_id);
-    expect(new Set(ids).size).toBe(34);
+    expect(new Set(ids).size).toBe(35);
     for (const expectedId of EXPECTED_PROVIDER_IDS) {
       expect(ids).toContain(expectedId);
     }
@@ -1122,7 +1122,7 @@ describe('PROVIDER_METADATA_CATALOG & listProviderMetadata', () => {
   it('returns an isolated clone from listProviderMetadata without allowing catalog mutation', () => {
     expect(Object.isFrozen(PROVIDER_METADATA_CATALOG)).toBe(true);
     const list = listProviderMetadata();
-    expect(list).toHaveLength(34);
+    expect(list).toHaveLength(35);
     list[0]!.display_name = 'Mutated';
     expect(PROVIDER_METADATA_CATALOG[0]?.display_name).not.toBe('Mutated');
   });

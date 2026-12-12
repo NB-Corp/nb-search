@@ -195,6 +195,7 @@ const queryOperationDescriptorSchema = openObject({
   operation_id: z.string(),
   output: queryOperationOutputSchema,
   built_in_async: z.boolean(),
+  async_only: z.boolean().optional(),
 });
 
 const capabilityIssueSchema = openObject({
@@ -405,6 +406,10 @@ const searchGetEnvelopeSchema = openObject({
   completed_at: isoTimestampSchema.optional(),
   artifact: artifactRefSchema.optional(),
   error: publicErrorSchema.optional(),
+  remote_cancel: openObject({
+    state: z.enum(['confirmed', 'unconfirmed']),
+    at: isoTimestampSchema,
+  }).optional(),
   poll_after_ms: safeNonnegativeInt.optional(),
 });
 

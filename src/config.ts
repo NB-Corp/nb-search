@@ -93,7 +93,7 @@ export function configurationFromResolved(resolved: ResolvedConfiguration, trans
     else if ((queryOperation !== undefined && queryProvider === undefined) || (fetchOperation !== undefined && fetchProvider === undefined)) issues.push(descriptor?.activation.endpoint === 'required' && !hasConfiguredEndpoint(instance) ? 'ENDPOINT_NOT_CONFIGURED' : 'LANE_NOT_CONFIGURED');
     const ready = issues.length === 0;
     if (id === 'github.repositories' && (instance.credential_slot_id === undefined || resolved.secret_bindings.get(instance.credential_slot_id) === undefined) && ready) issues.push('RATE_LIMIT_UNAUTHENTICATED');
-    const builtIn = descriptor !== undefined && registry.isBuiltIn(instance.provider_id); const executionModes: QueryExecution[] = queryOperation !== undefined ? ready ? builtIn && queryOperation.built_in_async ? ['sync', 'async'] : ['sync'] : [] : fetchOperation !== undefined && ready ? builtIn ? [...fetchOperation.execution_modes] : fetchOperation.execution_modes.includes('sync') ? ['sync'] : [] : [];
+    const builtIn = descriptor !== undefined && registry.isBuiltIn(instance.provider_id); const executionModes = laneExecutionModes(builtIn, ready, queryOperation, fetchOperation);
     lanes[id] = { id, config: lane, instance, provider_id: instance.provider_id, built_in: builtIn, ...(queryOperation === undefined ? {} : { query_operation: queryOperation }), ...(fetchOperation === undefined ? {} : { fetch_operation: fetchOperation }), ...(queryProvider === undefined ? {} : { query_provider: queryProvider }), ...(fetchProvider === undefined ? {} : { fetch_provider: fetchProvider }), availability: ready ? 'ready' : 'unavailable', issues, execution_modes: executionModes };
   }
   let effectiveResolved = resolved;
@@ -105,6 +105,18 @@ export function configurationFromResolved(resolved: ResolvedConfiguration, trans
     if (warnings.length !== resolved.warnings.length) effectiveResolved = { ...resolved, warnings };
   }
   return { home: resolve(effectiveResolved.config.home ?? '.'), jobs_root: resolve(effectiveResolved.config.jobs_root ?? resolve(effectiveResolved.config.home ?? '.', 'jobs')), retention_hours: effectiveResolved.config.retention_hours, log_level: effectiveResolved.config.log_level, resolved: effectiveResolved, registry, ports_by_instance: ports, key_schedulers: keySchedulers, lanes, warnings };
+}
+/** Shared lane execution-mode derivation: config loading and worker snapshot rebuilding must agree. */
+export function laneExecutionModes(builtIn: boolean, ready: boolean, queryOperation: QueryOperationDescriptor | undefined, fetchOperation: FetchOperationDescriptor | undefined): QueryExecution[] {
+  if (queryOperation !== undefined) {
+    if (!ready) return [];
+    if (queryOperation.async_only === true) return builtIn ? ['async'] : [];
+    return builtIn && queryOperation.built_in_async ? ['sync', 'async'] : ['sync'];
+  }
+  if (fetchOperation !== undefined && ready) {
+    return builtIn ? [...fetchOperation.execution_modes] : fetchOperation.execution_modes.includes('sync') ? ['sync'] : [];
+  }
+  return [];
 }
 export function validateConfigurationSemantics(config: CanonicalConfig, options: { compat?: ConfigCompatMode } = {}): void {
   const compat = options.compat ?? 'strict';

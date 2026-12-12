@@ -18,6 +18,7 @@ export function resolveSearchSelection(input: SearchRunInput, app: AppConfigurat
   const channels = new Set(lanes.map((lane) => lane.query_operation!.output.channel)); if (channels.size !== 1) throw new NbSearchError('MIXED_OUTPUT_UNSUPPORTED', 'Mixed query output channels are not supported.'); const channel = lanes[0]!.query_operation!.output.channel;
   if (channel === 'typed' && lanes.length !== 1) throw new NbSearchError('MIXED_OUTPUT_UNSUPPORTED', 'Typed query operations require a single lane.');
   if ((input.lanes !== undefined || input.preset !== undefined) && channel !== 'results') throw new NbSearchError('MIXED_OUTPUT_UNSUPPORTED', 'lanes and preset support results operations only.');
+  if (lanes.some((lane) => lane.query_operation!.async_only === true) && typeof input.query !== 'string') throw new NbSearchError('INVALID_INPUT', 'Async-only research lanes require a single scalar query.');
   return { selection, lanes, channel, schema_id: lanes[0]!.query_operation!.output.schema_id };
 }
 export interface ResolvedFetchSelection { source: 'default' | 'pipeline'; lanes: LaneBinding[]; requested?: string; routing?: FetchRouteDecision }

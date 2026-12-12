@@ -17,6 +17,7 @@ import { deepseekRegistration } from './providers/deepseek.ts';
 import { DuckDuckGoSearchProvider } from './providers/duckduckgo.ts';
 import { FirecrawlSearchProvider } from './providers/firecrawl-search.ts';
 import { GitHubRepositoriesProvider } from './providers/github.ts';
+import { GrokResearchProvider, validateGrokResearchEffort, validateGrokResearchMaxTurns, validateGrokResearchProfile, type GrokResearchEffort, type GrokResearchProfile } from './providers/grok-research.ts';
 import { GrokResponsesProvider, resolveGrokResponsesUrl } from './providers/grok-responses.ts';
 import { hackernewsRegistration } from './providers/hackernews.ts';
 import { deepFreeze, resolveOperationAuthMode, resolveOperationBaseUrl, validateEndpointBaseUrl } from './providers/http-adapter.ts';
@@ -96,7 +97,12 @@ const queryOperationSchema = z.object({
   operation_id: stableIdSchema,
   output: queryOutputSchema,
   built_in_async: z.boolean(),
-}).strict();
+  async_only: z.boolean().optional(),
+}).strict().superRefine((operation, context) => {
+  if (operation.async_only === true && !operation.built_in_async) {
+    context.addIssue({ code: 'custom', path: ['async_only'], message: 'async_only requires built_in_async' });
+  }
+});
 const fetchStageSchema = z.object({
   id: stableIdSchema,
   role: z.enum(['acquire', 'extract', 'convert', 'reader']),
@@ -152,7 +158,7 @@ function registrationsWithFetchIo(directIo: DirectFetchIo | undefined, browserIo
     perplexityRegistration, octenRegistration, serperRegistration, nimbleRegistration, youRegistration, linkupRegistration,
     deepseekRegistration, valyuRegistration, kagiRegistration, bochaRegistration, hackernewsRegistration, wikipediaRegistration,
     context7Registration, zhipuRegistration, zhihuRegistration, githubRegistration, duckduckgoRegistration, parallelRegistration,
-    searxngRegistration, openAiCompatibleRegistration, grokRegistration, gmaRegistration, scriptRegistration, customHttpRegistration,
+    searxngRegistration, openAiCompatibleRegistration, grokRegistration, grokResearchRegistration, gmaRegistration, scriptRegistration, customHttpRegistration,
   ];
 }
 const urlStages = [{ id: 'remote.acquire', role: 'acquire' as const }, { id: 'content.extract', role: 'extract' as const }];
@@ -476,11 +482,60 @@ const grokRegistration: ProviderRegistration = {
   validate(id, instance) { validateKnownOptions(id, instance, ['model', 'synthesis_model', 'x_synthesis_model']); const base = instance.search_base_url ?? instance.base_url; if (base !== undefined) resolveGrokResponsesUrl(base); validateGrokModel(instance.options['model']); validateOptionalGrokModel(instance.options['synthesis_model']); validateOptionalGrokModel(instance.options['x_synthesis_model']); },
   create(context) { const credential = requireCredential(context); const baseUrl = context.instance.search_base_url ?? context.instance.base_url; const common = { apiKey: credential.value, transport: context.transports.http, ...(baseUrl === undefined ? {} : { baseUrl }), providerInstanceId: context.instance_id, credentialSlotId: credential.credential_slot_id, clock: context.clock }; const defaultModel = context.instance.options['model'] as string; const synthesis = new GrokResponsesProvider({ ...common, model: option(context.instance, 'synthesis_model') ?? defaultModel, tool: 'web_search' }); const xSynthesis = new GrokResponsesProvider({ ...common, model: option(context.instance, 'x_synthesis_model') ?? defaultModel, tool: 'x_search' }); return { query: { synthesis: grokSynthesisProvider(synthesis), 'x-synthesis': grokSynthesisProvider(xSynthesis) }, fetch: {} }; },
 };
+const grokResearchRegistration: ProviderRegistration = {
+  descriptor: {
+    provider_id: 'grok-research',
+    adapter_version: '1',
+    query_operations: [
+      { operation_id: 'research', output: { channel: 'typed', schema_id: 'nb-search.research@1' }, built_in_async: true, async_only: true },
+      { operation_id: 'x-research', output: { channel: 'typed', schema_id: 'nb-search.research@1' }, built_in_async: true, async_only: true },
+    ],
+    fetch_operations: [],
+    activation: { credential: 'required', endpoint: 'required' },
+    option_keys: ['profile', 'max_turns', 'effort'],
+  },
+  validate(id, instance) {
+    validateKnownOptions(id, instance, ['profile', 'max_turns', 'effort']);
+    validateConfiguredBaseUrls(instance);
+    if (instance.options['profile'] !== undefined) validateGrokResearchProfile(instance.options['profile']);
+    if (instance.options['max_turns'] !== undefined) validateGrokResearchMaxTurns(instance.options['max_turns']);
+    if (instance.options['effort'] !== undefined) validateGrokResearchEffort(instance.options['effort']);
+  },
+  create(context) {
+    const credential = requireCredential(context);
+    const baseUrl = context.instance.search_base_url ?? context.instance.base_url;
+    if (baseUrl === undefined) throw incomplete(context.instance_id);
+    const profile = context.instance.options['profile'] as GrokResearchProfile | undefined;
+    const maxTurns = context.instance.options['max_turns'] as number | undefined;
+    const effort = context.instance.options['effort'] as GrokResearchEffort | undefined;
+    const shared = {
+      apiKey: credential.value,
+      transport: context.transports.http,
+      baseUrl,
+      ...(profile === undefined ? {} : { profile }),
+      ...(maxTurns === undefined ? {} : { maxTurns }),
+      ...(effort === undefined ? {} : { effort }),
+      providerInstanceId: context.instance_id,
+      credentialSlotId: credential.credential_slot_id,
+      clock: context.clock,
+    };
+    const research = new GrokResearchProvider({ ...shared, focus: 'general' });
+    const xResearch = new GrokResearchProvider({ ...shared, focus: 'x' });
+    return {
+      query: {
+        research: grokResearchOperationProvider(research),
+        'x-research': grokResearchOperationProvider(xResearch),
+      },
+      fetch: {},
+    };
+  },
+};
 const gmaRegistration: ProviderRegistration = {
   descriptor: { provider_id: 'grok-multi-agent', adapter_version: '2', query_operations: [{ operation_id: 'research', output: { channel: 'typed', schema_id: 'nb-search.multi-agent-research@1' }, built_in_async: true }], fetch_operations: [], activation: { credential: 'required', endpoint: 'required' }, option_keys: ['model', 'reasoning_effort', 'api_mode'] },
   validate(id, instance) { validateKnownOptions(id, instance, ['model', 'reasoning_effort', 'api_mode']); const options = resolveGmaOptions(instance.options); const base = instance.search_base_url ?? instance.base_url; if (base !== undefined) resolveGmaUrl(base, options.api_mode); },
   create(context) { const credential = requireCredential(context); const baseUrl = context.instance.search_base_url ?? context.instance.base_url; if (baseUrl === undefined) throw incomplete(context.instance_id); const options = resolveGmaOptions(context.instance.options); const provider = new GrokMultiAgentProvider({ apiKey: credential.value, baseUrl, model: options.model, reasoningEffort: options.reasoning_effort, apiMode: options.api_mode, transport: context.transports.http, providerInstanceId: context.instance_id, credentialSlotId: credential.credential_slot_id, clock: context.clock }); return { query: { research: { name: 'grok-multi-agent', redactions: provider.redactions, async execute(request) { const value = await provider.research({ capability: 'multi-agent-research', query: request.query, brief: request.query, limit: request.limit, request_time_utc: request.request_time_utc, signal: request.signal }); return typed(value); } } }, fetch: {} }; },
 };
+function grokResearchOperationProvider(provider: GrokResearchProvider): QueryProvider { return { name: provider.name, redactions: provider.redactions, async execute(request) { const outcome = await provider.researchTask(request); return { channel: 'typed', status: outcome.status, data: toJson({ ...outcome.result, citation_status: citationStatus() }) }; }, cancelRemoteJob: async (jobId: string) => await provider.cancelRemoteJob(jobId) }; }
 function resultsProvider(provider: import('./types.ts').SearchProvider): QueryProvider { return { name: provider.name, redactions: provider.redactions, async execute(request) { const returned = await provider.search({ query: request.query, limit: request.limit, ...(request.freshness === undefined ? {} : { freshness: request.freshness }), request_time_utc: request.request_time_utc, signal: request.signal }); const value = Array.isArray(returned) ? { results: returned } : returned; return { channel: 'results', value: value as import('./types.ts').QueryResultsValue }; } }; }
 function grokSynthesisProvider(provider: GrokResponsesProvider): QueryProvider { return { name: provider.name, redactions: provider.redactions, async execute(request) { return typed(await provider.synthesize(request)); } }; }
 function typed(value: unknown): QueryProviderValue { return { channel: 'typed', data: toJson(value) } }

@@ -49,11 +49,12 @@ export interface FetchPipelineDescriptor {
 }
 export type FetchOperationDescriptor = FetchPipelineDescriptor;
 export type QueryOperationOutput = { channel: 'results'; schema_id: 'nb-search.results@1' } | { channel: 'typed'; schema_id: string };
-export interface QueryOperationDescriptor { operation_id: string; output: QueryOperationOutput; built_in_async: boolean }
-export interface QueryExecutionRequest { query: string; limit: number; freshness?: Freshness; request_time_utc: string; signal: AbortSignal }
+export interface QueryOperationDescriptor { operation_id: string; output: QueryOperationOutput; built_in_async: boolean; async_only?: boolean }
+export interface QueryExecutionJobContext { job_id: string; created_at: string }
+export interface QueryExecutionRequest { query: string; limit: number; freshness?: Freshness; request_time_utc: string; timeout_ms?: number; job?: QueryExecutionJobContext; signal: AbortSignal }
 export interface QueryResultsValue { results: readonly ProviderResult[]; hints?: readonly Hint[]; upstream_attempts?: readonly UpstreamAttempt[]; upstream_attempts_omitted?: number }
-export type QueryProviderValue = { channel: 'results'; value: QueryResultsValue } | { channel: 'typed'; data: JsonValue };
-export interface QueryProvider { readonly name: ProviderName; readonly redactions?: readonly string[]; execute(request: QueryExecutionRequest): Promise<QueryProviderValue> }
+export type QueryProviderValue = { channel: 'results'; value: QueryResultsValue } | { channel: 'typed'; data: JsonValue; status?: 'succeeded' | 'partial' | 'empty' };
+export interface QueryProvider { readonly name: ProviderName; readonly redactions?: readonly string[]; execute(request: QueryExecutionRequest): Promise<QueryProviderValue>; cancelRemoteJob?(jobId: string): Promise<'confirmed' | 'unconfirmed'> }
 
 export interface FetchWarning extends Hint {}
 export interface FetchProviderRequest { source: FetchSource; representation: FetchRepresentation; signal: AbortSignal; timeout_ms?: number; max_source_bytes: number; max_response_bytes: number; max_content_chars: number; max_redirects: number; file_scopes: readonly FetchFileScope[]; blocked_markers?: readonly string[] }
@@ -113,7 +114,7 @@ export type JobKind = 'search' | 'fetch';
 export interface ArtifactRef { media_type: 'application/json'; byte_length: number; sha256: string; expires_at: string }
 export interface JobReceipt { job_id: string; state: JobState; created_at: string }
 export interface SearchRunAsyncEnvelope { schema_version: typeof SCHEMA_VERSION; action: 'run'; execution: 'async'; selection?: SearchSelection; status: 'queued' | 'failed'; channel?: OutputChannel; schema_id?: string; job?: JobReceipt; reused?: boolean; poll_after_ms?: number; error?: PublicError; hints: Hint[] }
-export interface SearchGetEnvelope { schema_version: typeof SCHEMA_VERSION; action: 'get'; job_id: string; state: JobState; cancel_requested: boolean; created_at: string; updated_at: string; started_at?: string; completed_at?: string; artifact?: ArtifactRef; error?: PublicError; poll_after_ms?: number }
+export interface SearchGetEnvelope { schema_version: typeof SCHEMA_VERSION; action: 'get'; job_id: string; state: JobState; cancel_requested: boolean; created_at: string; updated_at: string; started_at?: string; completed_at?: string; artifact?: ArtifactRef; error?: PublicError; remote_cancel?: { state: 'confirmed' | 'unconfirmed'; at: string }; poll_after_ms?: number }
 export interface ArtifactChunk { index: number; offset: number; byte_length: number; data_base64: string }
 export interface SearchReadEnvelope { schema_version: typeof SCHEMA_VERSION; action: 'read'; job_id: string; state: JobState; artifact?: ArtifactRef; chunks: ArtifactChunk[]; next_cursor?: string }
 export interface SearchCancelEnvelope { schema_version: typeof SCHEMA_VERSION; action: 'cancel'; job_id: string; state: JobState; cancel_requested: boolean }

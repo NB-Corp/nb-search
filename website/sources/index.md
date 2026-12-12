@@ -1,6 +1,6 @@
 # 信息源目录 (Sources Catalog)
 
-`nb-search` 内置支持 **34 个数据源适配器**与 **55 条默认通道**（34 个搜索源 + 21 个内容抓取管道），并额外提供显式启用的知乎源、声明式 `custom-http` 与本地 `script` 扩展。本地文档转换与 Markdown/资源保存请使用独立的 [nb-extract](https://github.com/NB-Corp/nb-extract) 工具。
+`nb-search` 内置支持 **35 个数据源适配器**与 **57 条默认通道**（36 个搜索源 + 21 个内容抓取管道），并额外提供显式启用的知乎源、声明式 `custom-http` 与本地 `script` 扩展。本地文档转换与 Markdown/资源保存请使用独立的 [nb-extract](https://github.com/NB-Corp/nb-extract) 工具。
 
 ::: tip 维度说明
 表格中的相对成本（`free` / `cheap` / `expensive`）和相对延迟（`fast` / `medium` / `slow`）属于运行时配置内严格声明的定性元数据标签，便于上层编排器进行粗粒度选择，并非真实账单计费依据或基准跑分。
@@ -21,13 +21,13 @@
      - 专用抓取：`exa.contents`、`tavily.extract`、`firecrawl.scrape`、`parallel.extract`、`keenable.fetch`、`tinyfish.fetch`、`perplexity.context`、`octen.extract`、`serper.scrape`、`nimble.extract`、`you.extract`、`linkup.fetch`、`deepseek.fetch`、`valyu.contents`、`kagi.extract`、`direct.local`（本地零外发）、`wayback.fetch`（历史快照）、`browser.render`（无头 Chromium 渲染）、`oac.fetch`。
 3. **综合与深度研究 (`research`)**：
    - **配置建议**：需要模型进行多步推演、生成综合分析或结构化报告的场景。此类源调用开销与延迟相对较高，必须以单个 Lane 显式发起，不支持放入多源 Results Preset。
-   - **典型源**：`exa.synthesis`、`tavily.synthesis`、`tavily.crawl`、`tavily.research`、`grok.synthesis`、`gma.research`、`oac.synthesis`。
+   - **典型源**：`exa.synthesis`、`tavily.synthesis`、`tavily.crawl`、`tavily.research`、`grok.synthesis`、`gma.research`、`grok.research`、`grok.x-research`、`oac.synthesis`。
 
 ::: info 诊断与能力查询
 在本地运行 `node scripts/nb-search.mjs --doctor` 可输出包含用途分组指引的配置就绪摘要；调用 `capabilities` 可查看各源实时的端口激活与支持模式。注意下表中列出的“支持模式”适用于默认未注入自定义 `http_transport` 的标准本地运行时；若宿主显式注入了自定义 transport，所有异步模式将被禁用。`readiness` 仅反映本地配置完整度，并非外部上游的在线可用性探测。宿主 UI 可直接消费根入口或 `@nb-corp/nb-search/contracts` 导出的静态 `PROVIDER_METADATA_CATALOG`。
 :::
 
-## 34 个搜索源 (Search Lanes)
+## 36 个搜索源 (Search Lanes)
 
 | Lane 标识 | Provider / 操作 | 输出通道与 Schema | 支持模式 (就绪时) | 必需凭据与端点配置 | 相对成本 / 延迟 | 特征与端点约定 |
 |---|---|---|---|---|---|---|
@@ -64,6 +64,8 @@
 | `grok.synthesis` | `grok/synthesis` | Typed (`nb-search.synthesis@1`) | sync, async | 必需 `NB_SEARCH_GROK_API_KEY`；Base/Model 可选 | expensive / slow | 基于 xAI Grok Responses API，启用 `web_search` 工具 |
 | `grok.x-synthesis` | `grok/x-synthesis` | Typed (`nb-search.synthesis@1`) | sync, async | 必需 `NB_SEARCH_GROK_API_KEY`；Base/Model 可选 | expensive / slow | 基于 xAI Grok Responses API，启用 `x_search` 工具 |
 | `gma.research` | `grok-multi-agent/research` | Typed (`nb-search.multi-agent-research@1`) | sync, async | 必需 `NB_SEARCH_GROK_API_KEY` + `NB_SEARCH_GROK_MULTI_AGENT_BASE_URL` | expensive / slow | 深度多代理推演，支持 chat_completions 与 messages 模式 |
+| `grok.research` | `grok-research/research` | Typed (`nb-search.research@1`) | async | 必需 `NB_SEARCH_GROK_RESEARCH_API_KEY` + `NB_SEARCH_GROK_RESEARCH_BASE_URL` | expensive / slow | 托管研究侧车深度多源调研，仅异步 job 运行，本地 jobId 直挂远端并支持远端取消 |
+| `grok.x-research` | `grok-research/x-research` | Typed (`nb-search.research@1`) | async | 必需 `NB_SEARCH_GROK_RESEARCH_API_KEY` + `NB_SEARCH_GROK_RESEARCH_BASE_URL` | expensive / slow | 托管研究侧车 X 优先深度调研，仅异步 job 运行，支持远端取消 |
 | `oac.synthesis` | `openai-compatible/synthesis` | Typed (`nb-search.synthesis@1`) | sync, async | 必需 `NB_SEARCH_OAC_API_KEY` + `NB_SEARCH_OAC_BASE_URL` + `NB_SEARCH_OAC_MODEL` | expensive / slow | 基于 OpenAI 兼容 Chat Completions 的结构化综合回答 |
 
 ## 21 个抓取管道 (Fetch Pipelines)

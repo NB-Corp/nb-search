@@ -58,11 +58,11 @@ class SequenceTransport implements HttpTransport {
   }
 }
 
-describe('Batch 3 integration: 34-provider catalog, metadata & capabilities hygiene', () => {
-  it('aligns PROVIDER_METADATA_CATALOG 1:1 with builtInProviderRegistrations (34 providers)', () => {
+describe('Batch 3 integration: 35-provider catalog, metadata & capabilities hygiene', () => {
+  it('aligns PROVIDER_METADATA_CATALOG 1:1 with builtInProviderRegistrations (35 providers)', () => {
     const builtInIds = rootApi.builtInProviderRegistrations().map((r) => r.descriptor.provider_id).sort();
     const metadataIds = rootApi.PROVIDER_METADATA_CATALOG.map((m) => m.provider_id).sort();
-    expect(builtInIds).toHaveLength(34);
+    expect(builtInIds).toHaveLength(35);
     expect(metadataIds).toEqual(builtInIds);
     expect(contractsApi.listProviderMetadata().map((m) => m.provider_id).sort()).toEqual(builtInIds);
     expect(contractsApi.getProviderMetadata('custom-http')?.category).toBe('custom');
@@ -71,11 +71,11 @@ describe('Batch 3 integration: 34-provider catalog, metadata & capabilities hygi
     expect(contractsApi.customHttpOptionsSchema).toBe(rootApi.customHttpOptionsSchema);
   });
 
-  it('classifies all 55 default lanes with zero unclassified entries and clean compact capabilities', async () => {
+  it('classifies all 57 default lanes with zero unclassified entries and clean compact capabilities', async () => {
     const config = defaultConfiguration('.');
-    expect(Object.keys(config.lanes)).toHaveLength(55);
+    expect(Object.keys(config.lanes)).toHaveLength(57);
     const guidance = listBuiltInLaneGuidance();
-    expect(guidance.lanes).toHaveLength(55);
+    expect(guidance.lanes).toHaveLength(57);
     expect(guidance.lanes.filter((entry) => entry.group === 'unclassified')).toEqual([]);
 
     const home = await makeTempHome('nb-search-b3-caps-');
@@ -84,7 +84,7 @@ describe('Batch 3 integration: 34-provider catalog, metadata & capabilities hygi
     const serialized = JSON.stringify(caps);
     const byteLength = Buffer.byteLength(serialized, 'utf8');
 
-    expect(caps.providers.descriptors).toHaveLength(34);
+    expect(caps.providers.descriptors).toHaveLength(35);
     expect(caps.search.default_lane).toBe('duckduckgo.search');
     expect(serialized).not.toMatch(/"answer"|"deep"|"healthy"|heartbeat|retry|persistence|canonical_path|provenance/);
     expect(serialized).not.toContain('"$schema"');
