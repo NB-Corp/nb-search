@@ -25,6 +25,7 @@ class FakeResearchServer implements JsonTransport {
   resultBody: unknown = { status: 'succeeded', content: 'research answer', sources: [{ url: 'https://evidence.test/a', title: 'Evidence A' }], model: 'grok-research-x' };
   resultStatus = 200;
   putStatus?: number;
+  tombstoneId?: string;
   failNextPut = false;
   cancelResponse: { status: number; body: unknown } = { status: 200, body: { job_id: 'unused', state: 'cancelled' } };
 
@@ -38,6 +39,7 @@ class FakeResearchServer implements JsonTransport {
     if (request.method === 'PUT' && suffix === undefined) {
       if (this.failNextPut) { this.failNextPut = false; throw new TypeError('fetch failed'); }
       if (this.putStatus !== undefined) return { status: this.putStatus, headers: {}, body: {} as T };
+      if (jobId === this.tombstoneId) return { status: 200, headers: {}, body: { job_id: jobId, state: 'cancelled' } as T };
       if (!this.jobs.has(jobId)) this.jobs.set(jobId, { state: 'queued', putBody: request.body });
       return { status: 202, headers: {}, body: { job_id: jobId, state: 'queued', poll_after_ms: 100 } as T };
     }
@@ -263,6 +265,21 @@ describe('grok-research async-only lane', () => {
     expect(cancel).toMatchObject({ state: 'cancelled', cancel_requested: true });
     expect(server.requests).toHaveLength(0);
     expect((await f.app.store.read(jobId)).remote_cancel).toBeUndefined();
+  });
+
+  it('reports CANCELLED without polling when a late PUT hits a cancellation tombstone', async () => {
+    const server = new FakeResearchServer();
+    const jobId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    server.tombstoneId = jobId;
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    const provider = new GrokResearchProvider({ apiKey: 'key', transport: server, baseUrl: BASE_URL, focus: 'general', clock: () => new Date(createdAt) });
+    await expect(provider.researchTask({
+      query: 'q', limit: 8, request_time_utc: createdAt,
+      job: { job_id: jobId, created_at: createdAt },
+      signal: new AbortController().signal,
+    })).rejects.toMatchObject({ code: 'CANCELLED', retryable: false });
+    expect(server.requestsFor(jobId, 'PUT')).toHaveLength(1);
+    expect(server.requestsFor(jobId, 'POST', 'poll')).toHaveLength(0);
   });
 
   it('recovers a lost submission acknowledgement through the byte-identical idempotent PUT', async () => {

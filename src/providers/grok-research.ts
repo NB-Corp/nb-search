@@ -199,8 +199,9 @@ export class GrokResearchProvider {
           throw new NbSearchError('JOB_CONFLICT', 'grok-research job id is bound to a different remote request.', false, this.name, { data: { status: 409 } });
         }
         assertSearchStatus(response.status, this.name, response.headers, this.options.clock, response.body);
-        if (isRecord(response.body) && response.body['job_id'] !== undefined && response.body['job_id'] !== jobId) {
-          throw malformedGrokResearchError();
+        if (isRecord(response.body)) {
+          if (response.body['job_id'] !== undefined && response.body['job_id'] !== jobId) throw malformedGrokResearchError();
+          if (response.body['state'] === 'cancelled') throw new NbSearchError('CANCELLED', 'grok-research task was cancelled.');
         }
         return;
       } catch (error) {
