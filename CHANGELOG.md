@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.1 - 2026-12-14
+
+### Added
+
+- Added the async-only `grok-research` provider (`grok.research` and `grok.x-research`) targeting the managed research sidecar with idempotent PUT submission, bounded lease polling, strict terminal-result validation, and remote cancellation (`remote_cancel` confirmed/unconfirmed state).
+- Added the `async_only` operation contract so async-only lanes expose only `async` execution, reject `sync` execution before egress, and enforce single scalar queries.
+
+### Fixed
+
+- Isolated browser-safe contract schemas in `@nb-corp/nb-search/contracts` from Node-only runtime modules.
+- Stopped polling `grok-research` jobs immediately when PUT acknowledges cancellation.
+
 ## 0.6.0 - 2026-12-03
 
 ### Added
